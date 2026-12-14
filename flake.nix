@@ -1,14 +1,10 @@
 {
-  description = "Development shell";
+  description = "Mapground: wallpapers from the contours and streets around a place";
 
   inputs = {
     # Unstable so scaffolded dev environments are never outdated.
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-parts.url = "github:hercules-ci/flake-parts";
-
-    # Devshell templates are maintained in the system flake repository.
-    # Template updates propagate here via: nix flake update devshell-templates
-    devshell-templates.url = "path:/home/one/nixos_system_flake/devshell-templates";
   };
 
   outputs =
@@ -19,9 +15,7 @@
     flake-parts.lib.mkFlake { inherit inputs; } {
       systems = [ "x86_64-linux" ];
 
-      imports = [
-        inputs.devshell-templates.flakeModules."devshell-base"
-      ];
+      imports = [ ./nix/devshell.nix ];
 
       perSystem =
         { pkgs, lib, ... }:
