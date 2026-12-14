@@ -1,0 +1,77 @@
+using Gtk 4.0;
+using Adw 1;
+
+template $MapgroundGalleryPage: Adw.NavigationPage {
+  tag: "gallery";
+  title: _("Choose a Style");
+
+  Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {
+      [title]
+      Adw.WindowTitle window_title {
+        title: _("Choose a Style");
+        subtitle: "";
+      }
+    }
+
+    Gtk.Stack stack {
+      transition-type: crossfade;
+      hexpand: true;
+      vexpand: true;
+
+      Gtk.StackPage {
+        name: "loading";
+
+        child: Adw.StatusPage {
+          title: _("Loading Elevation Data…");
+
+          child: Adw.Spinner {
+            width-request: 32;
+            height-request: 32;
+            halign: center;
+            valign: center;
+          };
+        };
+      }
+
+      Gtk.StackPage {
+        name: "error";
+
+        child: Adw.StatusPage error_page {
+          icon-name: "network-error-symbolic";
+          title: _("Could Not Load the Elevation Data");
+
+          child: Gtk.Button retry_button {
+            label: _("Try Again");
+            halign: center;
+
+            styles ["pill", "suggested-action"]
+          };
+        };
+      }
+
+      Gtk.StackPage {
+        name: "gallery";
+
+        child: Gtk.ScrolledWindow {
+          hscrollbar-policy: never;
+          vscrollbar-policy: automatic;
+
+          child: Adw.Clamp {
+            maximum-size: 1400;
+
+            child: Gtk.Box sections_box {
+              orientation: vertical;
+              spacing: 24;
+              margin-start: 24;
+              margin-end: 24;
+              margin-top: 12;
+              margin-bottom: 12;
+            };
+          };
+        };
+      }
+    }
+  }
+}

@@ -1,0 +1,281 @@
+using Gtk 4.0;
+using Adw 1;
+
+template $MapgroundPreviewPage: Adw.NavigationPage {
+  tag: "preview";
+  title: _("Preview");
+
+  Adw.BreakpointBin {
+    width-request: 360;
+    height-request: 294;
+
+    Adw.Breakpoint {
+      condition ("max-width: 720sp")
+
+      setters {
+        split_view.collapsed: true;
+      }
+    }
+
+    child: Adw.ToolbarView {
+      [top]
+      Adw.HeaderBar {
+        [title]
+        Adw.WindowTitle window_title {
+          title: _("Preview");
+          subtitle: "";
+        }
+
+        [end]
+        Gtk.ToggleButton sidebar_button {
+          icon-name: "sidebar-show-right-symbolic";
+          tooltip-text: _("Show Options");
+          active: bind split_view.show-sidebar bidirectional;
+        }
+
+        [end]
+        Adw.Spinner save_spinner {
+          valign: center;
+          margin-end: 6;
+          visible: false;
+        }
+
+        [end]
+        Adw.SplitButton set_button {
+          label: _("Set as Wallpaper");
+
+          styles ["suggested-action"]
+        }
+      }
+
+      [top]
+      Adw.Banner streets_banner {
+        title: _("Streets and water are still loading…");
+        revealed: false;
+      }
+
+      Adw.OverlaySplitView split_view {
+        sidebar-position: end;
+        min-sidebar-width: 320;
+        max-sidebar-width: 400;
+        show-sidebar: true;
+        hexpand: true;
+        vexpand: true;
+
+        content: Gtk.Box {
+          orientation: vertical;
+
+          Adw.ToggleGroup variant_group {
+            halign: center;
+            margin-top: 12;
+
+            Adw.Toggle {
+              name: "dark";
+              label: _("Dark");
+            }
+
+            Adw.Toggle {
+              name: "light";
+              label: _("Light");
+            }
+          }
+
+          Gtk.Overlay {
+            hexpand: true;
+            vexpand: true;
+
+            child: Gtk.Picture picture {
+              content-fit: contain;
+              can-shrink: true;
+              hexpand: true;
+              vexpand: true;
+              margin-start: 24;
+              margin-end: 24;
+              margin-top: 24;
+              margin-bottom: 24;
+            };
+
+            [overlay]
+            Adw.Spinner render_spinner {
+              width-request: 48;
+              height-request: 48;
+              halign: center;
+              valign: center;
+              visible: false;
+            }
+          }
+        };
+
+        sidebar: Gtk.ScrolledWindow {
+          hscrollbar-policy: never;
+          vscrollbar-policy: automatic;
+
+          child: Adw.PreferencesPage {
+            Adw.PreferencesGroup {
+              title: _("Style");
+
+              Adw.ComboRow style_row {
+                title: _("Style");
+              }
+            }
+
+            Adw.PreferencesGroup {
+              title: _("Colors");
+
+              Adw.ComboRow palette_row {
+                title: _("Palette");
+              }
+
+              Adw.ExpanderRow custom_row {
+                title: _("Custom Colors");
+                expanded: true;
+                visible: false;
+              }
+
+              Adw.ComboRow color_mode_row {
+                title: _("Color By");
+              }
+
+              Adw.SpinRow angle_row {
+                title: _("Direction");
+                subtitle: _("Degrees; 0 is left to right");
+                digits: 0;
+                wrap: true;
+                adjustment: Gtk.Adjustment {
+                  lower: 0;
+                  upper: 359;
+                  step-increment: 15;
+                  page-increment: 45;
+                  value: 0;
+                };
+              }
+            }
+
+            Adw.PreferencesGroup {
+              title: _("Background");
+
+              Adw.ActionRow {
+                title: _("Light");
+                subtitle: _("Sepia to white");
+
+                [suffix]
+                Gtk.Scale light_tone_scale {
+                  width-request: 160;
+                  valign: center;
+                  digits: 2;
+                  draw-value: true;
+                  value-pos: left;
+                  adjustment: Gtk.Adjustment {
+                    lower: 0;
+                    upper: 1;
+                    step-increment: 0.05;
+                    page-increment: 0.1;
+                    value: 0.25;
+                  };
+                }
+              }
+
+              Adw.ActionRow {
+                title: _("Dark");
+                subtitle: _("Grey to black");
+
+                [suffix]
+                Gtk.Scale dark_tone_scale {
+                  width-request: 160;
+                  valign: center;
+                  digits: 2;
+                  draw-value: true;
+                  value-pos: left;
+                  adjustment: Gtk.Adjustment {
+                    lower: 0;
+                    upper: 1;
+                    step-increment: 0.05;
+                    page-increment: 0.1;
+                    value: 0.5;
+                  };
+                }
+              }
+            }
+
+            Adw.PreferencesGroup contours_group {
+              title: _("Contours");
+
+              Adw.ActionRow {
+                title: _("Lines");
+
+                [suffix]
+                Gtk.Scale lines_scale {
+                  width-request: 160;
+                  valign: center;
+                  digits: 0;
+                  draw-value: true;
+                  value-pos: left;
+                  adjustment: Gtk.Adjustment {
+                    lower: 5;
+                    upper: 60;
+                    step-increment: 1;
+                    page-increment: 5;
+                    value: 25;
+                  };
+                }
+              }
+
+              Adw.ActionRow {
+                title: _("Smoothing");
+
+                [suffix]
+                Gtk.Scale smoothing_scale {
+                  width-request: 160;
+                  valign: center;
+                  digits: 2;
+                  draw-value: true;
+                  value-pos: left;
+                  adjustment: Gtk.Adjustment {
+                    lower: 0;
+                    upper: 1;
+                    step-increment: 0.05;
+                    page-increment: 0.1;
+                    value: 0.6;
+                  };
+                }
+              }
+
+              Adw.SwitchRow peaks_row {
+                title: _("Peak Crosses");
+              }
+
+              Adw.SwitchRow index_row {
+                title: _("Thicker Every 5th Line");
+              }
+
+              Adw.SwitchRow fade_row {
+                title: _("Fade Low Areas");
+              }
+            }
+
+            Adw.PreferencesGroup {
+              title: _("Map");
+
+              Adw.SwitchRow water_row {
+                title: _("Rivers and Lakes");
+              }
+            }
+
+            Adw.PreferencesGroup {
+              title: _("Output");
+
+              Adw.ComboRow format_row {
+                title: _("Format");
+              }
+
+              Adw.SwitchRow screen_area_row {
+                title: _("Show Screen Area");
+                subtitle: _("The part your monitor shows");
+              }
+            }
+          };
+        };
+      }
+    };
+  }
+}

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Mapground
+GenericName=Wallpaper Maker
+Comment=Make wallpapers from the contours and streets around you
+Keywords=Map;Elevation;Contour;Wallpaper;Terrain;
+Exec=mapground
+Icon=io.github.Githopp.Mapground
+Terminal=false
+Type=Application
+Categories=Graphics;
+StartupNotify=true

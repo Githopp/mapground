@@ -1,0 +1,67 @@
+using Gtk 4.0;
+using Adw 1;
+
+template $MapgroundWindow: Adw.ApplicationWindow {
+  title: _("Mapground");
+  default-width: 1100;
+  default-height: 750;
+
+  Adw.ToastOverlay toast_overlay {
+    Adw.NavigationView navigation_view {
+      Adw.NavigationPage {
+        tag: "map";
+        title: _("Mapground");
+
+        Adw.ToolbarView {
+          [top]
+          Adw.HeaderBar {
+            [start]
+            Gtk.ToggleButton screen_area_button {
+              icon-name: "video-display-symbolic";
+              tooltip-text: _("Show Screen Area");
+            }
+
+            [title]
+            Gtk.SearchEntry search_entry {
+              placeholder-text: _("Search for a place");
+              width-request: 320;
+            }
+
+            [end]
+            Gtk.MenuButton {
+              primary: true;
+              icon-name: "open-menu-symbolic";
+              tooltip-text: _("Main Menu");
+              menu-model: main_menu;
+            }
+
+            [end]
+            Gtk.Button use_area_button {
+              label: _("Use This Area");
+
+              styles ["suggested-action"]
+            }
+          }
+
+          Gtk.Overlay map_overlay {
+            hexpand: true;
+            vexpand: true;
+          }
+        }
+      }
+    }
+  }
+}
+
+menu main_menu {
+  section {
+    item {
+      label: _("About Mapground");
+      action: "app.about";
+    }
+    item {
+      label: _("Quit");
+      action: "app.quit";
+    }
+  }
+}

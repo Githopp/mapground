@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="mapground">
+  <schema id="io.github.Githopp.Mapground" path="/io/github/Githopp/Mapground/">
+    <key name="window-width" type="i">
+      <default>1100</default>
+      <summary>Window width</summary>
+      <description>The width of the application window in pixels.</description>
+    </key>
+    <key name="window-height" type="i">
+      <default>750</default>
+      <summary>Window height</summary>
+      <description>The height of the application window in pixels.</description>
+    </key>
+    <key name="window-maximized" type="b">
+      <default>false</default>
+      <summary>Window maximized</summary>
+      <description>Whether the application window is maximized.</description>
+    </key>
+    <key name="style" type="s">
+      <choices>
+        <choice value="contours"/>
+        <choice value="streets"/>
+        <choice value="combined"/>
+      </choices>
+      <default>'contours'</default>
+      <summary>Style</summary>
+      <description>What a wallpaper shows: the contour lines, the streets or both of them.</description>
+    </key>
+    <key name="palette" type="s">
+      <default>'lab'</default>
+      <summary>Palette</summary>
+      <description>The id of the palette that colors a wallpaper, or "custom" for the colors of custom-colors.</description>
+    </key>
+    <key name="custom-colors" type="as">
+      <default>['#c9a03c', '#3ead82', '#16a6be']</default>
+      <summary>Custom colors</summary>
+      <description>The stops of the custom palette, from the low to the high end of the gradient.</description>
+    </key>
+    <key name="color-mode" type="s">
+      <choices>
+        <choice value="height"/>
+        <choice value="angle"/>
+      </choices>
+      <default>'height'</default>
+      <summary>Color mode</summary>
+      <description>Whether the gradient follows the height or the position along the angle.</description>
+    </key>
+    <key name="angle" type="d">
+      <range min="0" max="360"/>
+      <default>0.0</default>
+      <summary>Angle</summary>
+      <description>The direction of the position gradient in degrees, counted counter-clockwise from left to right.</description>
+    </key>
+    <key name="line-count" type="i">
+      <range min="5" max="60"/>
+      <default>25</default>
+      <summary>Line count</summary>
+      <description>The number of contour lines over the height range of the box.</description>
+    </key>
+    <key name="smoothing" type="d">
+      <range min="0" max="1"/>
+      <default>0.6</default>
+      <summary>Smoothing</summary>
+      <description>How much the contour lines are smoothed, from 0 for the raw height grid to 1 for the most generalized lines.</description>
+    </key>
+    <key name="peaks" type="b">
+      <default>true</default>
+      <summary>Peaks</summary>
+      <description>Whether the summits of the box get a cross.</description>
+    </key>
+    <key name="index-lines" type="b">
+      <default>false</default>
+      <summary>Index lines</summary>
+      <description>Whether every fifth contour line is drawn thicker.</description>
+    </key>
+    <key name="fade" type="b">
+      <default>true</default>
+      <summary>Fade</summary>
+      <description>Whether the contour lines fade out at low elevation.</description>
+    </key>
+    <key name="water" type="b">
+      <default>true</default>
+      <summary>Water</summary>
+      <description>Whether rivers, lakes and the coastline are drawn, in every style.</description>
+    </key>
+    <key name="light-tone" type="d">
+      <range min="0" max="1"/>
+      <default>0.25</default>
+      <summary>Light background tone</summary>
+      <description>From sepia (0) to white (1).</description>
+    </key>
+    <key name="dark-tone" type="d">
+      <range min="0" max="1"/>
+      <default>0.5</default>
+      <summary>Dark background tone</summary>
+      <description>From grey (0) to black (1).</description>
+    </key>
+    <key name="format" type="s">
+      <choices>
+        <choice value="svg"/>
+        <choice value="jxl"/>
+        <choice value="png"/>
+      </choices>
+      <default>'svg'</default>
+      <summary>Format</summary>
+      <description>The file format of a saved wallpaper.</description>
+    </key>
+    <key name="show-screen-area" type="b">
+      <default>true</default>
+      <summary>Show screen area</summary>
+      <description>Whether the map shows the band that the monitor displays inside the wallpaper box.</description>
+    </key>
+  </schema>
+</schemalist>

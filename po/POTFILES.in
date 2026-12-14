@@ -1,0 +1,11 @@
+data/io.github.Githopp.Mapground.desktop.in
+data/io.github.Githopp.Mapground.metainfo.xml.in
+data/io.github.Githopp.Mapground.gschema.xml
+src/mapground/export.py
+src/mapground/gallery.py
+src/mapground/gallery.blp
+src/mapground/main.py
+src/mapground/preview.py
+src/mapground/preview.blp
+src/mapground/window.py
+src/mapground/window.blp

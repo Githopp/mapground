@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.Githopp.Mapground</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Mapground</name>
+  <summary>Make wallpapers from the contours and streets around you</summary>
+  <description>
+    <p>
+      Mapground draws the contours and the streets around a place as a square
+      picture and saves it as a wallpaper for your desktop. The lines are colored by
+      height or by position, and the result is saved as SVG, JPEG XL or PNG.
+    </p>
+    <p>
+      Elevation data comes from the Terrain Tiles on AWS Open Data. Streets and water
+      come from OpenStreetMap through the Overpass API.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.Githopp.Mapground.desktop</launchable>
+  <url type="homepage">https://github.com/Githopp/mapground</url>
+  <url type="bugtracker">https://github.com/Githopp/mapground/issues</url>
+  <url type="vcs-browser">https://github.com/Githopp/mapground</url>
+  <developer id="io.github.githopp">
+    <name>Githopp</name>
+  </developer>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="0.1.0" date="2026-12-13">
+      <description>
+        <p>First release: the empty window of the application.</p>
+      </description>
+    </release>
+  </releases>
+</component>

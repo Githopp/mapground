@@ -1,0 +1,8 @@
+.direnv/
+result
+# The jj workspaces of agent-ws (<project>/.ws/<name>).
+.ws/
+__pycache__/
+.pytest_cache/
+_build/
+build/

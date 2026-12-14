@@ -1,0 +1,29 @@
+#!@PYTHON@
+
+import os
+import signal
+import sys
+
+import gi
+
+gi.require_version('Gtk', '4.0')
+gi.require_version('Adw', '1')
+
+from gi.repository import Gio, GLib, Gtk  # noqa: E402
+
+pkgdatadir = '@pkgdatadir@'
+localedir = '@localedir@'
+
+sys.path.insert(1, pkgdatadir)
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+import gettext  # noqa: E402
+
+gettext.install('mapground', localedir)
+
+resource = Gio.Resource.load(os.path.join(pkgdatadir, 'mapground.gresource'))
+resource._register()
+
+if __name__ == '__main__':
+    from mapground import main
+    sys.exit(main.main('@VERSION@'))
