@@ -9,6 +9,7 @@ from mapground.palettes import (
     DARK_BACKGROUND,
     DEFAULT_DARK_TONE,
     DEFAULT_LIGHT_TONE,
+    DEFAULT_WATER_COLOR,
     GREY_BACKGROUND,
     LIGHT_BACKGROUND,
     PRESETS,
@@ -23,6 +24,7 @@ from mapground.palettes import (
     bin_index,
     contrast_ratio,
     fade_alpha,
+    light_color,
     light_variant,
     oklab_to_srgb,
     parse_hex,
@@ -55,6 +57,7 @@ def test_constants():
     assert BLACK_BACKGROUND == '#000000'
     assert DEFAULT_LIGHT_TONE == 0.25
     assert DEFAULT_DARK_TONE == 0.5
+    assert DEFAULT_WATER_COLOR == '#62a0ea'
     assert DARK_BACKGROUND == background_color(True, DEFAULT_DARK_TONE)
     assert COLOR_BINS == 32
     assert ColorMode.HEIGHT.value == 'height'
@@ -272,6 +275,32 @@ def test_light_variant_lowers_the_lightness():
     for item in PRESETS:
         for stop in light_variant(item).stops:
             assert srgb_to_oklab(parse_hex(stop))[0] <= 0.62
+
+
+def test_light_color_caps_a_light_color():
+    assert srgb_to_oklab(parse_hex('#c0e4f6'))[0] > 0.58
+    assert light_color('#c0e4f6') == '#5f8090'
+    assert srgb_to_oklab(parse_hex(light_color('#c0e4f6')))[0] == pytest.approx(
+        0.58, abs=0.01
+    )
+
+
+def test_light_color_leaves_a_dark_color():
+    assert srgb_to_oklab(parse_hex('#1a5fb4'))[0] < 0.58
+    assert light_color('#1a5fb4') == '#1a5fb4'
+
+
+def test_light_variant_caps_the_lightness_with_the_rule_of_light_color():
+    """The variant is exactly what the rule of light_color gives for every stop."""
+    for item in PRESETS:
+        expected = []
+        for stop in item.stops:
+            lightness, a, b = srgb_to_oklab(parse_hex(stop))
+            expected.append(to_hex(oklab_to_srgb((min(lightness, 0.58), a, b))))
+        assert light_variant(item).stops == tuple(expected)
+        assert light_variant(item).stops == tuple(
+            light_color(stop) for stop in item.stops
+        )
 
 
 def test_contrast_ratio_of_black_and_white():

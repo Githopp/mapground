@@ -65,6 +65,10 @@ COLOR_MODE_ORDER = (ColorMode.HEIGHT, ColorMode.ANGLE)
 #: The formats of the format row, in the order of its labels and of the schema.
 FORMAT_IDS = ('svg', 'jxl', 'png')
 
+#: The entries of the water color row: the palette colors first, one color second.
+WATER_COLOR_PALETTE = 0
+WATER_COLOR_CUSTOM = 1
+
 #: The prefix of the actions behind the set button.
 ACTION_PREFIX = 'preview'
 #: What the set button can do: set the wallpaper, or only save it to the list.
@@ -104,6 +108,9 @@ class PreviewPage(Adw.NavigationPage):
     index_row = Gtk.Template.Child()
     fade_row = Gtk.Template.Child()
     water_row = Gtk.Template.Child()
+    water_color_row = Gtk.Template.Child()
+    water_custom_row = Gtk.Template.Child()
+    water_color_button = Gtk.Template.Child()
     format_row = Gtk.Template.Child()
     screen_area_row = Gtk.Template.Child()
 
@@ -184,6 +191,7 @@ class PreviewPage(Adw.NavigationPage):
             Gtk.StringList.new([palette.name for palette in PRESETS] + [_('Custom')])
         )
         self.color_mode_row.set_model(Gtk.StringList.new([_('Height'), _('Direction')]))
+        self.water_color_row.set_model(Gtk.StringList.new([_('Palette'), _('Custom')]))
         self.format_row.set_model(
             Gtk.StringList.new([_('SVG'), _('JPEG XL'), _('PNG')])
         )
@@ -203,6 +211,13 @@ class PreviewPage(Adw.NavigationPage):
         self.index_row.set_active(options.index_lines)
         self.fade_row.set_active(options.fade)
         self.water_row.set_active(options.water)
+        self.water_color_row.set_selected(
+            WATER_COLOR_CUSTOM
+            if options.water_color is not None
+            else WATER_COLOR_PALETTE
+        )
+        self.water_color_button.set_rgba(_rgba(self._stored.water_custom_color))
+        self.water_custom_row.set_subtitle(self._stored.water_custom_color)
         self.format_row.set_selected(FORMAT_IDS.index(self._stored.fmt))
         self.screen_area_row.set_active(self._stored.show_screen_area)
         self.variant_group.set_active_name(DARK_VARIANT)
@@ -286,6 +301,8 @@ class PreviewPage(Adw.NavigationPage):
         self.index_row.connect('notify::active', self._on_index_changed)
         self.fade_row.connect('notify::active', self._on_fade_changed)
         self.water_row.connect('notify::active', self._on_water_changed)
+        self.water_color_row.connect('notify::selected', self._on_water_color_changed)
+        self.water_color_button.connect('notify::rgba', self._on_water_color_picked)
         self.format_row.connect('notify::selected', self._on_format_changed)
         self.screen_area_row.connect('notify::active', self._on_screen_area_changed)
         self.variant_group.connect('notify::active-name', self._on_variant_changed)
@@ -296,6 +313,11 @@ class PreviewPage(Adw.NavigationPage):
         self.contours_group.set_sensitive(options.style is not Style.STREETS)
         self.angle_row.set_visible(options.color_mode is ColorMode.ANGLE)
         self.custom_row.set_visible(self._stored.palette_id == CUSTOM_ID)
+        # Without the water there is nothing to color, and the picker is only
+        # there when the water has a color of its own.
+        self.water_color_row.set_sensitive(options.water)
+        self.water_custom_row.set_sensitive(options.water)
+        self.water_custom_row.set_visible(options.water_color is not None)
 
     def _update_set_button(self) -> None:
         """The button waits for the map data and for a save that is running."""
@@ -432,6 +454,37 @@ class PreviewPage(Adw.NavigationPage):
     def _on_water_changed(self, row: Adw.SwitchRow, pspec) -> None:
         """Whether the rivers, the lakes and the coastline are drawn."""
         self._set_options(water=row.get_active())
+
+    def _on_water_color_changed(self, row: Adw.ComboRow, pspec) -> None:
+        """Whether the water follows the palette or takes one color of its own."""
+        color = (
+            self._stored.water_custom_color
+            if row.get_selected() == WATER_COLOR_CUSTOM
+            else None
+        )
+        self._set_options(water_color=color)
+
+    def _on_water_color_picked(
+        self, picker: Gtk.ColorDialogButton, pspec
+    ) -> None:
+        """The color of the water: remembered, and drawn when the custom mode is on."""
+        rgba = picker.get_rgba()
+        color = palettes.to_hex((rgba.red, rgba.green, rgba.blue))
+        if color == self._stored.water_custom_color:
+            return
+        self.water_custom_row.set_subtitle(color)
+        self._apply(
+            replace(
+                self._stored,
+                water_custom_color=color,
+                options=replace(
+                    self._stored.options,
+                    water_color=(
+                        color if self._stored.options.water_color is not None else None
+                    ),
+                ),
+            )
+        )
 
     def _on_format_changed(self, row: Adw.ComboRow, pspec) -> None:
         """The file format of the wallpaper that comes later."""

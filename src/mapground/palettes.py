@@ -31,6 +31,8 @@ BLACK_BACKGROUND = '#000000'  # dark tone 1
 # The tone of a fresh picture: soft paper for light, the reference grey for dark.
 DEFAULT_LIGHT_TONE = 0.25
 DEFAULT_DARK_TONE = 0.5  # gives exactly #1e1e1e
+# The water color of a fresh picture when the water does not follow the palette.
+DEFAULT_WATER_COLOR = '#62a0ea'  # GNOME blue
 # Height mode groups the contour segments into this many color bins.
 COLOR_BINS = 32
 # A light palette lowers the lightness of every stop to at most this value.
@@ -222,13 +224,19 @@ def bin_index(t: float, n: int = COLOR_BINS) -> int:
     return min(int(_clamp(t) * n), n - 1)
 
 
+def light_color(color: str) -> str:
+    """The hex color with its lightness capped for the light paper, as '#rrggbb'."""
+    lightness, a, b = srgb_to_oklab(parse_hex(color))
+    return to_hex(oklab_to_srgb((min(lightness, _LIGHT_MAX_LIGHTNESS), a, b)))
+
+
 def light_variant(palette: Palette) -> Palette:
     """The palette for the light background: same hues, lighter than they look."""
-    stops = []
-    for color in _stop_labs(palette.stops):
-        lightness, a, b = color
-        stops.append(to_hex(oklab_to_srgb((min(lightness, _LIGHT_MAX_LIGHTNESS), a, b))))
-    return Palette(id=f'{palette.id}-light', name=palette.name, stops=tuple(stops))
+    return Palette(
+        id=f'{palette.id}-light',
+        name=palette.name,
+        stops=tuple(light_color(stop) for stop in palette.stops),
+    )
 
 
 def _as_rgb(color) -> tuple[float, float, float]:

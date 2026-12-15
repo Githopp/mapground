@@ -30,10 +30,12 @@ from mapground.palettes import (
     ColorMode,
     Palette,
     background_color,
+    light_color,
     parse_hex,
 )
 from mapground.render import (
     CREDITS,
+    FINAL_SIZE,
     SOFTWARE,
     STYLE_NAMES,
     RenderOptions,
@@ -134,6 +136,30 @@ def height_mask(scene, size=SIZE):
     centres = (np.arange(size) + 0.5) / size
     u, v = np.meshgrid(centres, centres)
     return scene.height_t(u, v)
+
+
+#: The water is the thinnest line of a picture, so only a picture of the final
+#: size has water pixels that are fully covered and show the bare color.
+WATER_SIZE = FINAL_SIZE
+
+
+def color_count(scene, options, color, size=WATER_SIZE, dark=True):
+    """How many pixels of one picture are exactly this '#rrggbb' color."""
+    red, green, blue = (round(channel * 255) for channel in parse_hex(color))
+    surface = render_surface(scene, options, size, dark)
+    surface.flush()
+    stride = surface.get_stride() // 4
+    data = np.ndarray(
+        (surface.get_height(), stride, 4), dtype=np.uint8, buffer=surface.get_data()
+    )
+    pixels = data[:, :surface.get_width()]
+    return int(
+        (
+            (pixels[:, :, 2] == red)
+            & (pixels[:, :, 1] == green)
+            & (pixels[:, :, 0] == blue)
+        ).sum()
+    )
 
 
 class StrokeCounter:
@@ -247,6 +273,36 @@ def test_streets_keep_their_strength_in_the_low_ground():
     # The road runs through the part of the grid where the fade would dim it.
     assert height_mask(valley)[drawn].max() < 0.1
     assert np.array_equal(faded, solid)
+
+
+def test_the_water_takes_the_color_the_user_picks(scene):
+    """Every water way is one path in one color, at full opacity."""
+    options = RenderOptions(water_color='#ff0000')
+
+    assert color_count(scene, options, '#ff0000') > 1000
+    # The red is the water: the same picture without its water has none of it.
+    assert color_count(scene, replace(options, water=False), '#ff0000') == 0
+
+
+def test_the_water_follows_the_palette_without_a_water_color(scene):
+    """Only the water can paint a pure red, so a palette picture has none."""
+    assert color_count(scene, RenderOptions(), '#ff0000') == 0
+    assert color_count(scene, RenderOptions(color_mode=ColorMode.ANGLE), '#ff0000') == 0
+
+
+def test_the_water_keeps_its_one_color_in_the_angle_color_mode(scene):
+    """The gradient of the position mode does not take the water over."""
+    options = RenderOptions(color_mode=ColorMode.ANGLE, water_color='#ff0000')
+
+    assert color_count(scene, options, '#ff0000') > 1000
+
+
+def test_the_water_color_is_lightened_on_the_light_paper(scene):
+    """The light variant caps the lightness of the water, as the palettes do."""
+    options = RenderOptions(water_color='#c0e4f6')
+
+    assert color_count(scene, options, '#c0e4f6', dark=False) == 0
+    assert color_count(scene, options, light_color('#c0e4f6'), dark=False) > 1000
 
 
 def test_streets_without_features_draws_the_background_only():

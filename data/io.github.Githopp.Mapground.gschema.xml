@@ -83,6 +83,20 @@
       <summary>Water</summary>
       <description>Whether rivers, lakes and the coastline are drawn, in every style.</description>
     </key>
+    <key name="water-color-mode" type="s">
+      <choices>
+        <choice value="palette"/>
+        <choice value="custom"/>
+      </choices>
+      <default>'palette'</default>
+      <summary>Water color mode</summary>
+      <description>Whether rivers, lakes and the coastline follow the palette or use water-color.</description>
+    </key>
+    <key name="water-color" type="s">
+      <default>'#62a0ea'</default>
+      <summary>Water color</summary>
+      <description>The color of rivers, lakes and the coastline when water-color-mode is custom.</description>
+    </key>
     <key name="light-tone" type="d">
       <range min="0" max="1"/>
       <default>0.25</default>

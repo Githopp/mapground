@@ -35,6 +35,7 @@ from mapground.options_store import (
 from mapground.palettes import (
     DEFAULT_DARK_TONE,
     DEFAULT_LIGHT_TONE,
+    DEFAULT_WATER_COLOR,
     PRESETS,
     ColorMode,
     Palette,
@@ -66,6 +67,8 @@ def test_defaults_from_an_empty_mapping():
     assert remembered.options == RenderOptions()
     assert remembered.palette_id == PRESETS[0].id
     assert remembered.custom_colors == DEFAULT_CUSTOM_COLORS
+    assert remembered.water_custom_color == DEFAULT_WATER_COLOR
+    assert remembered.options.water_color is None
     assert remembered.fmt == 'svg'
     assert remembered.show_screen_area is True
 
@@ -82,6 +85,8 @@ def test_the_module_defaults_are_the_schema_defaults():
     assert RenderOptions().smoothing == DEFAULT_SMOOTHING
     assert RenderOptions().light_tone == DEFAULT_LIGHT_TONE
     assert RenderOptions().dark_tone == DEFAULT_DARK_TONE
+    assert RenderOptions().water_color is None
+    assert DEFAULT_WATER_COLOR == '#62a0ea'
     assert 'svg' in FORMATS
 
 
@@ -90,6 +95,13 @@ def test_the_schema_carries_the_tone_defaults(tmp_path):
 
     for key, default in (('light-tone', DEFAULT_LIGHT_TONE), ('dark-tone', DEFAULT_DARK_TONE)):
         assert settings.get_value(key).unpack() == default
+
+
+def test_the_schema_carries_the_water_color_defaults(tmp_path):
+    settings = app_settings(tmp_path)
+
+    assert settings.get_value('water-color-mode').unpack() == 'palette'
+    assert settings.get_value('water-color').unpack() == DEFAULT_WATER_COLOR
 
 
 @pytest.mark.parametrize(
@@ -110,6 +122,7 @@ def test_the_schema_carries_the_tone_defaults(tmp_path):
             ),
             palette_id='seminar',
             custom_colors=DEFAULT_CUSTOM_COLORS,
+            water_custom_color='#123456',
             fmt='png',
             show_screen_area=False,
         ),
@@ -127,7 +140,23 @@ def test_the_schema_carries_the_tone_defaults(tmp_path):
             ),
             palette_id=CUSTOM_ID,
             custom_colors=('#c9a03c', '#16a6be'),
+            water_custom_color=DEFAULT_WATER_COLOR,
             fmt='jxl',
+            show_screen_area=True,
+        ),
+        StoredOptions(
+            options=RenderOptions(
+                style=Style.STREETS,
+                palette=preset('glacier'),
+                color_mode=ColorMode.ANGLE,
+                angle_deg=270.0,
+                water_color='#ff0000',
+                light_tone=1.0,
+            ),
+            palette_id='glacier',
+            custom_colors=('#c9a03c', '#16a6be'),
+            water_custom_color='#ff0000',
+            fmt='svg',
             show_screen_area=True,
         ),
     ],
@@ -151,6 +180,8 @@ def test_to_values_are_plain_python_values():
         'index-lines',
         'fade',
         'water',
+        'water-color-mode',
+        'water-color',
         'light-tone',
         'dark-tone',
         'format',
@@ -158,6 +189,8 @@ def test_to_values_are_plain_python_values():
     ]
     assert values['style'] == 'contours'
     assert values['custom-colors'] == list(DEFAULT_CUSTOM_COLORS)
+    assert values['water-color-mode'] == 'palette'
+    assert values['water-color'] == DEFAULT_WATER_COLOR
     assert isinstance(values['angle'], float)
     assert isinstance(values['line-count'], int)
     assert isinstance(values['format'], str)
@@ -176,6 +209,8 @@ def test_invalid_values_fall_back():
             'index-lines': None,
             'fade': 1,
             'water': 'no',
+            'water-color-mode': 'nope',
+            'water-color': 'red',
             'light-tone': 'sepia',
             'dark-tone': None,
             'format': 'gif',
@@ -195,6 +230,8 @@ def test_invalid_values_fall_back():
     assert remembered.options.index_lines is False
     assert remembered.options.fade is True
     assert remembered.options.water is True
+    assert remembered.options.water_color is None
+    assert remembered.water_custom_color == DEFAULT_WATER_COLOR
     assert remembered.options.light_tone == DEFAULT_LIGHT_TONE
     assert remembered.options.dark_tone == DEFAULT_DARK_TONE
     assert remembered.custom_colors == DEFAULT_CUSTOM_COLORS
@@ -270,6 +307,37 @@ def test_custom_colors_are_remembered_for_a_preset():
     assert remembered.custom_colors == ('#123456', '#abcdef')
 
 
+def test_a_custom_water_color_becomes_the_water_color():
+    remembered = from_values({'water-color-mode': 'custom', 'water-color': '#FF0000'})
+
+    assert remembered.water_custom_color == '#ff0000'
+    assert remembered.options.water_color == '#ff0000'
+
+
+def test_the_palette_mode_leaves_the_water_to_the_palette():
+    """The palette mode draws by height, but the picked color stays remembered."""
+    remembered = from_values({'water-color-mode': 'palette', 'water-color': '#123456'})
+
+    assert remembered.options.water_color is None
+    assert remembered.water_custom_color == '#123456'
+
+
+def test_an_invalid_water_color_falls_back_to_the_default():
+    for bad in ('red', '#12345', '#1234567', None, 42, ['#123456']):
+        remembered = from_values({'water-color-mode': 'custom', 'water-color': bad})
+
+        assert remembered.water_custom_color == DEFAULT_WATER_COLOR
+        assert remembered.options.water_color == DEFAULT_WATER_COLOR
+
+
+def test_with_choice_keeps_the_water_color():
+    remembered = from_values({'water-color-mode': 'custom', 'water-color': '#123456'})
+    chosen = with_choice(remembered, Style.STREETS, 'ember')
+
+    assert chosen.options.water_color == '#123456'
+    assert chosen.water_custom_color == '#123456'
+
+
 def test_with_choice_takes_a_preset():
     remembered = from_values(
         {'style': 'streets', 'palette': CUSTOM_ID, 'custom-colors': ['#123456', '#abcdef']}
@@ -320,9 +388,11 @@ def test_save_and_load_round_trip(tmp_path):
             index_lines=True,
             fade=False,
             water=False,
+            water_color='#ff0000',
         ),
         palette_id=CUSTOM_ID,
         custom_colors=('#c9a03c', '#16a6be', '#1e6fa6'),
+        water_custom_color='#ff0000',
         fmt='jxl',
         show_screen_area=False,
     )
@@ -353,6 +423,8 @@ def test_save_writes_the_types_of_the_schema(tmp_path):
         'index-lines': 'b',
         'fade': 'b',
         'water': 'b',
+        'water-color-mode': 's',
+        'water-color': 's',
         'light-tone': 'd',
         'dark-tone': 'd',
         'format': 's',

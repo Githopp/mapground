@@ -23,6 +23,7 @@ from .contours import DEFAULT_LINE_COUNT, DEFAULT_SMOOTHING
 from .palettes import (
     DEFAULT_DARK_TONE,
     DEFAULT_LIGHT_TONE,
+    DEFAULT_WATER_COLOR,
     PRESETS,
     ColorMode,
     Palette,
@@ -48,6 +49,9 @@ TONE_RANGE = (0.0, 1.0)
 FALLBACK_PALETTE_ID = 'lab'
 #: The format of a settings value that names no wallpaper format.
 FALLBACK_FORMAT = 'svg'
+#: The two water color modes of the schema: the palette, or one color of its own.
+WATER_MODE_PALETTE = 'palette'
+WATER_MODE_CUSTOM = 'custom'
 
 #: A custom palette has 2 to 6 colors.
 MIN_CUSTOM_COLORS = 2
@@ -66,6 +70,8 @@ _KEYS = (
     ('index-lines', 'b'),
     ('fade', 'b'),
     ('water', 'b'),
+    ('water-color-mode', 's'),
+    ('water-color', 's'),
     ('light-tone', 'd'),
     ('dark-tone', 'd'),
     ('format', 's'),
@@ -84,6 +90,7 @@ class StoredOptions:
     options: RenderOptions
     palette_id: str
     custom_colors: tuple[str, ...]
+    water_custom_color: str
     fmt: str
     show_screen_area: bool
 
@@ -92,6 +99,7 @@ def from_values(values: Mapping[str, object]) -> StoredOptions:
     """The options of the settings values; a missing or invalid value takes the default."""
     custom_colors = _custom_colors(values.get('custom-colors'))
     palette_id = _palette_id(values.get('palette'))
+    water_custom_color = _water_color(values.get('water-color'))
     options = RenderOptions(
         style=_STYLES.get(_text(values.get('style')), Style.CONTOURS),
         palette=_palette(palette_id, custom_colors),
@@ -113,11 +121,18 @@ def from_values(values: Mapping[str, object]) -> StoredOptions:
         dark_tone=_clamped_float(
             values.get('dark-tone'), TONE_RANGE, DEFAULT_DARK_TONE
         ),
+        # A mode other than custom leaves the water in the colors of the palette.
+        water_color=(
+            water_custom_color
+            if _text(values.get('water-color-mode')) == WATER_MODE_CUSTOM
+            else None
+        ),
     )
     return StoredOptions(
         options=options,
         palette_id=palette_id,
         custom_colors=custom_colors,
+        water_custom_color=water_custom_color,
         fmt=_format(values.get('format')),
         show_screen_area=_flag(values.get('show-screen-area'), True),
     )
@@ -138,6 +153,12 @@ def to_values(stored: StoredOptions) -> dict[str, object]:
         'index-lines': options.index_lines,
         'fade': options.fade,
         'water': options.water,
+        'water-color-mode': (
+            WATER_MODE_CUSTOM
+            if options.water_color is not None
+            else WATER_MODE_PALETTE
+        ),
+        'water-color': stored.water_custom_color,
         'light-tone': float(options.light_tone),
         'dark-tone': float(options.dark_tone),
         'format': stored.fmt,
@@ -208,6 +229,14 @@ def _custom_colors(value: object) -> tuple[str, ...]:
             continue
     colors = colors[:MAX_CUSTOM_COLORS]
     return tuple(colors) if len(colors) >= MIN_CUSTOM_COLORS else DEFAULT_CUSTOM_COLORS
+
+
+def _water_color(value: object) -> str:
+    """The water color of the value as '#rrggbb', or the default for a bad one."""
+    try:
+        return to_hex(parse_hex(value))
+    except (TypeError, ValueError):
+        return DEFAULT_WATER_COLOR
 
 
 def _angle(value: object) -> float:

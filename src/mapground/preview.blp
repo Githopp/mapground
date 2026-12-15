@@ -259,6 +259,23 @@ template $MapgroundPreviewPage: Adw.NavigationPage {
               Adw.SwitchRow water_row {
                 title: _("Rivers and Lakes");
               }
+
+              Adw.ComboRow water_color_row {
+                title: _("Water Color");
+              }
+
+              Adw.ActionRow water_custom_row {
+                title: _("Color");
+
+                [suffix]
+                Gtk.ColorDialogButton water_color_button {
+                  valign: center;
+
+                  dialog: Gtk.ColorDialog {
+                    with-alpha: false;
+                  };
+                }
+              }
             }
 
             Adw.PreferencesGroup {

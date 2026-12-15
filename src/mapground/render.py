@@ -50,6 +50,7 @@ from .palettes import (
     bin_colors,
     bin_index,
     fade_alpha,
+    light_color,
     light_variant,
     parse_hex,
     sample,
@@ -80,6 +81,9 @@ PEAK_HALF_LENGTH = 16.0
 
 #: A line is never thinner than this, or it disappears at preview sizes.
 MIN_WIDTH = 0.6
+
+#: The color bin of a batch that draws all the water in one color.
+WATER_BIN = -1
 
 #: In the combined style the contours step back behind the streets.
 COMBINED_CONTOUR_ALPHA = 0.5
@@ -129,6 +133,7 @@ class RenderOptions:
     water: bool = True
     light_tone: float = DEFAULT_LIGHT_TONE
     dark_tone: float = DEFAULT_DARK_TONE
+    water_color: str | None = None
 
 
 def needs_roads(options: RenderOptions) -> bool:
@@ -321,6 +326,11 @@ class _Painter:
         tone = options.dark_tone if dark else options.light_tone
         self.background = parse_hex(background_color(dark, tone))
         self.colors = bin_colors(self.palette)
+        # One color for all the water, made light enough for the light paper.
+        self.water_rgb = None
+        if options.water_color is not None:
+            color = options.water_color if dark else light_color(options.water_color)
+            self.water_rgb = parse_hex(color)
         self.grid = 0.25 if size >= 1024 else 0.5
         self.batches: dict[tuple[float, int, float], list[tuple[np.ndarray, bool]]] = {}
         self.gradients: dict[float, cairo.LinearGradient] = {}
@@ -387,10 +397,22 @@ class _Painter:
                     self._add_runs(points * self.size, heights, self._road_width(way))
 
     def _add_water(self) -> None:
-        """Add the waterways, the water outlines and the coastline."""
+        """Add the waterways, the water outlines and the coastline.
+
+        With one color for the water each way is a single path; without one the
+        ways are split where their height bin changes, as the roads are.
+        """
         for way, points, heights in self.scene.projected():
-            if way.kind != 'road':
-                self._add_runs(points * self.size, heights, self._water_width(way))
+            if way.kind == 'road':
+                continue
+            width = self._water_width(way)
+            if self.water_rgb is None:
+                self._add_runs(points * self.size, heights, width)
+                continue
+            path = self._simplify(points * self.size)
+            if path is not None:
+                # The height only picks the bins, and the water has its own.
+                self._add(path, width, 0.0, 1.0, fade=False, color_bin=WATER_BIN)
 
     def _add_runs(self, points: np.ndarray, heights: np.ndarray, width: float) -> None:
         """Split a way into runs of one height bin, so it changes color along its length.
@@ -423,14 +445,17 @@ class _Painter:
         alpha_scale: float,
         closed: bool = False,
         fade: bool = True,
+        color_bin: int | None = None,
     ) -> None:
         """Put one simplified path into the batch of its width, color bin and opacity.
 
         `fade` asks for the low-elevation fade, which belongs to the contours
         alone; a line that passes False is opaque apart from `alpha_scale`.
+        `color_bin` overrides the bin that t would give, for the water.
         """
         angle = self.options.color_mode is ColorMode.ANGLE
-        color_bin = 0 if angle else bin_index(t)
+        if color_bin is None:
+            color_bin = 0 if angle else bin_index(t)
         alpha_bin = bin_index(t)
         faded = fade_alpha((alpha_bin + 0.5) / COLOR_BINS, self.options.fade and fade)
         alpha = round(faded * alpha_scale, 4)
@@ -453,8 +478,10 @@ class _Painter:
             ctx.stroke()
 
     def _set_source(self, ctx: cairo.Context, color_bin: int, alpha: float) -> None:
-        """Select the color of a batch: one palette color, or the gradient of the angle."""
-        if self.options.color_mode is ColorMode.ANGLE:
+        """Select the color of a batch: the water, a palette color, or the angle gradient."""
+        if color_bin == WATER_BIN and self.water_rgb is not None:
+            ctx.set_source_rgba(*self.water_rgb, alpha)
+        elif self.options.color_mode is ColorMode.ANGLE:
             ctx.set_source(self._gradient(alpha))
         else:
             red, green, blue = self.colors[color_bin]
