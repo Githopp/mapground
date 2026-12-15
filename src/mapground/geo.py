@@ -216,3 +216,16 @@ def visible_fraction(screen_width: int, screen_height: int) -> tuple[float, floa
         min(1.0, screen_width / screen_height),
         min(1.0, screen_height / screen_width),
     )
+
+
+def fullscreen_side(
+    screen_width: int, screen_height: int, scale: float, limit: int
+) -> int:
+    """Side in pixels of the square picture that covers a screen, clamped to 1..limit.
+
+    The picture is as wide as the wider edge of the screen in device pixels, so
+    that picture-options "zoom" shows it without a gap around it, and it is
+    never wider than `limit` pixels.
+    """
+    side = math.ceil(max(screen_width, screen_height) * scale)
+    return min(max(side, 1), limit)

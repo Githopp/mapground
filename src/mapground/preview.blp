@@ -41,8 +41,9 @@ template $MapgroundPreviewPage: Adw.NavigationPage {
         }
 
         [end]
-        Adw.SplitButton set_button {
-          label: _("Set as Wallpaper");
+        Adw.SplitButton preview_button {
+          label: _("Preview");
+          tooltip-text: _("Show the wallpaper full screen");
 
           styles ["suggested-action"]
         }

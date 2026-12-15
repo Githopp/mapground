@@ -9,9 +9,10 @@
 A change of an option goes into the settings at once and into a render that
 follows a moment later, so dragging a slider draws once the drag stops. The
 band that the monitor shows is painted onto the finished picture, not into the
-wallpaper itself. The custom colors are edited in place, and the set button
-renders the finished wallpaper in a worker thread and then sets it, leaves it
-to the wallpaper list, or writes one picture to a file that the user picks.
+wallpaper itself. The custom colors are edited in place. The Preview button
+shows the finished wallpaper over the whole screen; the menu beside it renders
+the two variants in a worker thread and then sets them, or writes one picture
+to a file that the user picks.
 """
 
 import threading
@@ -29,10 +30,12 @@ gi.require_version('Adw', '1')
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from . import export, geo, options_store, palettes, textures, wallpaper  # noqa: E402
+from .fullscreen import FullscreenPreview  # noqa: E402
 from .loader import RenderJob, RenderQueue, main_loop_dispatch  # noqa: E402
 from .options_store import CUSTOM_ID, StoredOptions  # noqa: E402
 from .palettes import PRESETS, ColorMode, Palette, preset  # noqa: E402
 from .render import (  # noqa: E402
+    FINAL_SIZE,
     STYLE_NAMES,
     RenderOptions,
     Scene,
@@ -69,11 +72,12 @@ FORMAT_IDS = ('svg', 'jxl', 'png')
 WATER_COLOR_PALETTE = 0
 WATER_COLOR_CUSTOM = 1
 
-#: The prefix of the actions behind the set button.
+#: The prefix of the actions behind the Preview button and its menu.
 ACTION_PREFIX = 'preview'
-#: What the set button can do: set the wallpaper, or only save it to the list.
+#: The main part of the button: the wallpaper over the whole screen.
+FULLSCREEN = 'fullscreen'
+#: The menu entry that saves the two variants and makes them the wallpaper.
 SET_WALLPAPER = 'set'
-SAVE_ONLY = 'save-only'
 #: The menu entry that writes one picture to a file that the user picks.
 SAVE_TO = 'save-to'
 
@@ -90,7 +94,7 @@ class PreviewPage(Adw.NavigationPage):
     window_title = Gtk.Template.Child()
     streets_banner = Gtk.Template.Child()
     save_spinner = Gtk.Template.Child()
-    set_button = Gtk.Template.Child()
+    preview_button = Gtk.Template.Child()
     variant_group = Gtk.Template.Child()
     picture = Gtk.Template.Child()
     render_spinner = Gtk.Template.Child()
@@ -132,6 +136,7 @@ class PreviewPage(Adw.NavigationPage):
         self._stopped = False
         self._custom_rows: list[Gtk.Widget] = []
         self._saving = False
+        self._clean_texture: Gdk.Texture | None = None
 
         self._settings = Gio.Settings(schema_id='io.github.Githopp.Mapground')
         self._stored = options_store.with_choice(
@@ -145,9 +150,9 @@ class PreviewPage(Adw.NavigationPage):
 
         self._build_models()
         self._build_custom_rows()
+        self._build_actions()
         self._show_stored()
         self._update_summary()
-        self._build_actions()
         self._connect_handlers()
         self._schedule_render()
 
@@ -163,7 +168,7 @@ class PreviewPage(Adw.NavigationPage):
         self.streets_banner.set_revealed(
             needs_features(self._stored.options) and not complete
         )
-        self._update_set_button()
+        self._update_actions()
         self._schedule_render()
 
     def stop(self) -> None:
@@ -222,7 +227,7 @@ class PreviewPage(Adw.NavigationPage):
         self.screen_area_row.set_active(self._stored.show_screen_area)
         self.variant_group.set_active_name(DARK_VARIANT)
         self._update_dependent()
-        self._update_set_button()
+        self._update_actions()
 
     def _build_custom_rows(self) -> None:
         """One row per custom color and one that adds another.
@@ -270,21 +275,23 @@ class PreviewPage(Adw.NavigationPage):
         return row
 
     def _build_actions(self) -> None:
-        """The menu of the set button and the three actions that are behind it."""
+        """The menu of the Preview button, and the three actions that are behind it."""
         menu = Gio.Menu()
-        menu.append(_('Save to Wallpapers Only'), f'{ACTION_PREFIX}.{SAVE_ONLY}')
+        menu.append(_('Set as Wallpaper'), f'{ACTION_PREFIX}.{SET_WALLPAPER}')
         menu.append(_('Save To…'), f'{ACTION_PREFIX}.{SAVE_TO}')
-        self.set_button.set_menu_model(menu)
-        self.set_button.connect('clicked', self._on_set_clicked)
+        self.preview_button.set_menu_model(menu)
+        self.preview_button.set_action_name(f'{ACTION_PREFIX}.{FULLSCREEN}')
 
         actions = Gio.SimpleActionGroup()
-        for name in (SET_WALLPAPER, SAVE_ONLY):
-            action = Gio.SimpleAction.new(name, None)
-            action.connect('activate', self._on_save_activated, name)
-            actions.add_action(action)
-        save_to = Gio.SimpleAction.new(SAVE_TO, None)
-        save_to.connect('activate', self._on_save_to_activated)
-        actions.add_action(save_to)
+        self._fullscreen_action = Gio.SimpleAction.new(FULLSCREEN, None)
+        self._fullscreen_action.connect('activate', self._on_fullscreen_activated)
+        actions.add_action(self._fullscreen_action)
+        self._set_action = Gio.SimpleAction.new(SET_WALLPAPER, None)
+        self._set_action.connect('activate', self._on_save_activated)
+        actions.add_action(self._set_action)
+        self._save_to_action = Gio.SimpleAction.new(SAVE_TO, None)
+        self._save_to_action.connect('activate', self._on_save_to_activated)
+        actions.add_action(self._save_to_action)
         self.insert_action_group(ACTION_PREFIX, actions)
 
     def _connect_handlers(self) -> None:
@@ -319,12 +326,16 @@ class PreviewPage(Adw.NavigationPage):
         self.water_custom_row.set_sensitive(options.water)
         self.water_custom_row.set_visible(options.water_color is not None)
 
-    def _update_set_button(self) -> None:
-        """The button waits for the map data and for a save that is running."""
+    def _update_actions(self) -> None:
+        """The menu still opens while the data loads; only Preview works without it."""
         waiting = needs_features(self._stored.options) and not self._complete
-        self.set_button.set_sensitive(not waiting and not self._saving)
-        self.set_button.set_tooltip_text(
-            _('Waiting for streets and water…') if waiting else None
+        self._fullscreen_action.set_enabled(not waiting)
+        self._set_action.set_enabled(not waiting and not self._saving)
+        self._save_to_action.set_enabled(not waiting and not self._saving)
+        self.preview_button.set_tooltip_text(
+            _('Waiting for streets and water…')
+            if waiting
+            else _('Show the wallpaper full screen')
         )
 
     def _update_summary(self) -> None:
@@ -347,7 +358,7 @@ class PreviewPage(Adw.NavigationPage):
             self._build_custom_rows()
         self._update_dependent()
         self._update_summary()
-        self._update_set_button()
+        self._update_actions()
         self._schedule_render()
 
     def _set_options(self, **changes) -> None:
@@ -528,13 +539,20 @@ class PreviewPage(Adw.NavigationPage):
         return GLib.SOURCE_REMOVE
 
     def _on_rendered(self, key: str, surface: cairo.ImageSurface) -> None:
-        """The preview is drawn: outline the band of the monitor, then show it."""
+        """The preview is drawn: keep a clean copy, outline the band, then show it."""
         if self._stopped:
             return
         if self._stored.show_screen_area:
+            # The band is painted onto the preview alone, so the picture that
+            # goes over the whole screen is taken before the band is there.
+            self._clean_texture = textures.texture_from_surface(surface)
             fraction_x, fraction_y = geo.visible_fraction(*self._monitor_pixels)
             textures.draw_screen_area(surface, fraction_x, fraction_y, self._dark())
-        self.picture.set_paintable(textures.texture_from_surface(surface))
+            self.picture.set_paintable(textures.texture_from_surface(surface))
+        else:
+            # Without the band this preview is the clean picture already.
+            self._clean_texture = textures.texture_from_surface(surface)
+            self.picture.set_paintable(self._clean_texture)
         self.render_spinner.set_visible(False)
 
     def _on_render_error(self, key: str, message: str) -> None:
@@ -546,17 +564,25 @@ class PreviewPage(Adw.NavigationPage):
             self.get_root(), _('Could not draw the preview: {}').format(message)
         )
 
-    def _on_set_clicked(self, button: Adw.SplitButton) -> None:
-        """The main click of the set button saves the wallpaper and then sets it."""
-        self.activate_action(f'{ACTION_PREFIX}.{SET_WALLPAPER}', None)
+    def _on_fullscreen_activated(self, action: Gio.SimpleAction, parameter) -> None:
+        """The main part of the button: the wallpaper over the whole screen."""
+        window = FullscreenPreview(
+            self.get_root(),
+            self.scene,
+            self._stored.options,
+            self._dark(),
+            geo.fullscreen_side(
+                *self._monitor_pixels, self.get_scale_factor(), FINAL_SIZE
+            ),
+            self._clean_texture,
+        )
+        window.start()
 
-    def _on_save_activated(
-        self, action: Gio.SimpleAction, parameter, mode: str
-    ) -> None:
-        """The main click or the menu entry: save the wallpaper, then set it or not."""
-        self._start_save(mode)
+    def _on_save_activated(self, action: Gio.SimpleAction, parameter) -> None:
+        """The Set as Wallpaper entry: save the wallpaper and then set it."""
+        self._start_save()
 
-    def _start_save(self, mode: str) -> None:
+    def _start_save(self) -> None:
         """Write the wallpaper in a worker thread, with a spinner and a toast.
 
         Nothing is cancelled when the page leaves the window meanwhile: the user
@@ -567,19 +593,18 @@ class PreviewPage(Adw.NavigationPage):
             return
         self._saving = True
         self.save_spinner.set_visible(True)
-        self._update_set_button()
+        self._update_actions()
         root = self.get_root()
         self._toast(root, _('Rendering the wallpaper…'))
         threading.Thread(
             target=self._save_worker,
-            args=(mode, root, self.scene, self._stored.options, self._stored.fmt),
+            args=(root, self.scene, self._stored.options, self._stored.fmt),
             name='wallpaper-export',
             daemon=True,
         ).start()
 
     def _save_worker(
         self,
-        mode: str,
         root: Gtk.Widget | None,
         scene: Scene,
         options: RenderOptions,
@@ -591,18 +616,15 @@ class PreviewPage(Adw.NavigationPage):
         except Exception as error:  # every failure becomes one readable message
             main_loop_dispatch(self._on_save_failed, root, str(error))
             return
-        main_loop_dispatch(self._on_saved, root, mode, saved)
+        main_loop_dispatch(self._on_saved, root, saved)
 
     def _on_saved(
-        self, root: Gtk.Widget | None, mode: str, saved: wallpaper.SavedWallpaper
+        self, root: Gtk.Widget | None, saved: wallpaper.SavedWallpaper
     ) -> None:
-        """The files are written: set the wallpaper when asked, then say so."""
+        """The files are written: make them the wallpaper, then say so."""
         try:
-            if mode == SET_WALLPAPER:
-                wallpaper.set_wallpaper(saved.light_path, saved.dark_path)
-                text = _('Wallpaper set')
-            else:
-                text = _('Saved. Find it in Settings → Appearance')
+            wallpaper.set_wallpaper(saved.light_path, saved.dark_path)
+            text = _('Wallpaper set')
         except Exception as error:  # the files are there, the settings are not
             text = _('Could not save the wallpaper: {}').format(error)
         finally:
@@ -669,7 +691,7 @@ class PreviewPage(Adw.NavigationPage):
             return
         self._saving = True
         self.save_spinner.set_visible(True)
-        self._update_set_button()
+        self._update_actions()
         root = self.get_root()
         self._toast(root, _('Rendering the wallpaper…'))
         threading.Thread(
@@ -733,7 +755,7 @@ class PreviewPage(Adw.NavigationPage):
         if self._stopped or self.get_root() is None:
             return
         self.save_spinner.set_visible(False)
-        self._update_set_button()
+        self._update_actions()
 
     def _toast(self, root: Gtk.Widget | None, text: str) -> None:
         """Show a message in the window of the page, which may have left by now."""

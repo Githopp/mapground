@@ -12,6 +12,7 @@ from mapground.geo import (
     MIN_BOX_WIDTH_M,
     TILE_SIZE,
     Box,
+    fullscreen_side,
     ground_scale,
     lonlat_to_mercator,
     lonlat_to_tile,
@@ -152,6 +153,30 @@ def test_visible_fraction():
     assert visible_fraction(3840, 2160) == pytest.approx((1.0, 0.5625))
     assert visible_fraction(1080, 1920) == pytest.approx((0.5625, 1.0))
     assert visible_fraction(2000, 2000) == pytest.approx((1.0, 1.0))
+
+
+def test_fullscreen_side_of_a_landscape_screen():
+    assert fullscreen_side(1920, 1080, 1, 4096) == 1920
+
+
+def test_fullscreen_side_of_a_portrait_screen():
+    assert fullscreen_side(1080, 1920, 1, 4096) == 1920
+
+
+def test_fullscreen_side_of_a_4k_screen():
+    assert fullscreen_side(3840, 2160, 1, 4096) == 3840
+
+
+def test_fullscreen_side_is_clamped_to_the_limit():
+    assert fullscreen_side(2560, 1440, 2, 4096) == 4096
+
+
+def test_fullscreen_side_follows_the_scale_factor():
+    assert fullscreen_side(1280, 800, 1.5, 4096) == 1920
+
+
+def test_fullscreen_side_of_an_empty_screen():
+    assert fullscreen_side(0, 0, 1, 4096) == 1
 
 
 def test_clamped():
