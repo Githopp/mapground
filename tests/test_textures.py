@@ -97,12 +97,14 @@ def test_texture_has_the_pixels_of_the_surface():
         assert tuple(data[offset : offset + 4]) == pytest.approx(BGRA, abs=1)
 
 
-def test_screen_area_dims_above_and_below_the_band():
-    """A 16:9 screen shows a horizontal band: its center is untouched."""
+def test_screen_area_draws_only_the_outline_of_the_band():
+    """A 16:9 screen shows a horizontal band: no pixel but the outline changes."""
     surface = white_surface()
-    draw_screen_area(surface, 1.0, 0.5)
+    draw_screen_area(surface, 1.0, 0.5, dark=False)
+    assert pixel(surface, 50, 5) == (255, 255, 255)
     assert pixel(surface, 50, 50) == (255, 255, 255)
-    assert pixel(surface, 50, 5)[0] < 255
+    assert pixel(surface, 50, 95) == (255, 255, 255)
+    assert pixel(surface, 5, 26)[0] < 255
 
 
 def test_screen_area_of_the_whole_picture_keeps_the_middle():
