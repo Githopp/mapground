@@ -95,11 +95,17 @@ nix shell nixpkgs#ripgrep nixpkgs#jq -c sh -c '...'    # several packages for on
   `ls "$(nix build --no-link --print-out-paths nixpkgs#<package>)/bin"`.
 - Run a tool of the devshell without direnv: `nix develop -c <command>`.
 - Add a tool to the devshell only when the project always needs it (for example its compiler), and only when the task
-  asks for it. Add it in `flake.nix`:
+  asks for it. Add it to the list `packages` in the project part at the top of `flake.nix`:
 
   ```nix
-  perSystem = { pkgs, ... }: { devshell.packages = [ pkgs.<package> ]; };
+  packages = [ pkgs.<package> ];
   ```
+
+- `flake.nix` has two parts. The project part at the top (`packages`, `projectHook`, `commands`, `versions`) belongs
+  to this project. When the project gets a new main command (test, build, run), add it to `commands`. The banner part
+  below it is the same in every project of the owner: do not change it for a task.
+- The banner prints only when direnv loads the shell in a terminal. `nix develop -c <command>` prints no banner, and
+  `projectHook` must write nothing to stdout, so the output of your commands stays clean.
 
 ## Nix and New Files
 
