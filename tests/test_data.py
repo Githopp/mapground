@@ -311,8 +311,13 @@ def test_build_query_has_the_clipping_bbox():
     bbox = f'({south:.6f},{west:.6f},{north:.6f},{east:.6f})'
     query = build_query(box, True, True, True)
 
-    assert query.startswith('[out:json][timeout:120];(')
-    assert query.endswith(f');out geom{bbox} qt;')
+    lines, areas = query.split(f');out geom{bbox} qt;')
+    assert lines.startswith('[out:json][timeout:120];(way["highway"')
+    assert 'waterway' in lines
+    assert 'natural' not in lines
+    # The lakes and the coastlines come whole, or they could not be filled.
+    assert areas.startswith('(way["natural"="water"]')
+    assert areas.endswith(');out geom qt;')
     classes = '|'.join(MAJOR_ROAD_CLASSES + MINOR_ROAD_CLASSES)
     assert f'way["highway"~"^({classes})$"]{bbox};' in query
     assert f'way["waterway"~"^(river|canal)$"]{bbox};' in query
@@ -484,6 +489,37 @@ def test_parse_overpass_water():
     assert features.water[3].points == pytest.approx(
         np.array([[9.9420, 51.5420], [9.9430, 51.5430], [9.9440, 51.5420]])
     )
+
+
+def test_parse_overpass_joins_the_outline_of_a_river_area():
+    """Two outer ways in different directions are one ring, and the island is a hole."""
+    a, b, c, d = point(9.0, 51.0), point(9.1, 51.0), point(9.1, 51.1), point(9.0, 51.1)
+    island = [point(9.04, 51.04), point(9.06, 51.04), point(9.05, 51.06), point(9.04, 51.04)]
+    river = {
+        'type': 'relation',
+        'id': 202,
+        'tags': {'type': 'multipolygon', 'natural': 'water'},
+        'members': [
+            {'type': 'way', 'ref': 310, 'role': 'outer', 'geometry': [a, b, c]},
+            {'type': 'way', 'ref': 311, 'role': 'outer', 'geometry': [a, d, c]},
+            {'type': 'way', 'ref': 312, 'role': 'inner', 'geometry': island},
+        ],
+    }
+    # The outer way of a lake can carry the tags of the lake as well.
+    twin = {'type': 'way', 'id': 310, 'tags': {'natural': 'water'}, 'geometry': [a, b, c, a]}
+
+    (area,) = parse_overpass(overpass_answer([twin, river])).areas
+
+    assert [ring.tolist() for ring in area.outer] == [
+        [[9.0, 51.0], [9.1, 51.0], [9.1, 51.1], [9.0, 51.1]]
+    ]
+    assert [len(ring) for ring in area.inner] == [3]
+
+
+def test_parse_overpass_has_no_area_for_an_open_outline():
+    features = parse_fixture()
+    assert features.areas == []
+    assert [way.kind for way in features.water].count('water') == 2
 
 
 def test_parse_overpass_empty_answer():
@@ -674,3 +710,48 @@ def test_fetch_features_drops_small_water(tmp_path):
         min_water_fraction=0.0,
     )
     assert len(everything.water) == 2
+
+
+def test_fetch_features_keeps_the_small_pieces_of_a_large_water(tmp_path):
+    """A lock is as small as a pond, but the river would have a gap without it."""
+    river = water_square(9.9300, 51.5300, 0.005)
+    lock = water_square(9.9351, 51.5351, 0.0001)
+    pond = water_square(9.9250, 51.5200, 0.0001)
+    river['geometry'][2] = lock['geometry'][0]
+
+    features = fetch_features(
+        goettingen_box(),
+        fetch=FakeOverpass(overpass_answer([pond, lock, river])),
+        cache_root=tmp_path,
+    )
+
+    centers = [area.outer[0].mean(axis=0)[1] for area in features.areas]
+    assert len(centers) == 2
+    assert min(centers) > 51.525
+
+
+def test_fetch_features_cuts_the_water_lines_but_not_the_areas(tmp_path):
+    """A lake comes whole; its lines outside the box would only bloat the SVG."""
+    box = goettingen_box()
+    _, south, east, north = box.lonlat_bounds()
+    lake = {
+        'type': 'way',
+        'id': 901,
+        'tags': {'natural': 'water'},
+        'geometry': [
+            point(east - 0.01, south + 0.01),
+            point(east + 0.01, south + 0.01),
+            point(east + 1.0, south + 0.01),
+            point(east + 1.0, north - 0.01),
+            point(east + 0.01, north - 0.01),
+            point(east - 0.01, north - 0.01),
+            point(east - 0.01, south + 0.01),
+        ],
+    }
+    features = fetch_features(
+        box, fetch=FakeOverpass(overpass_answer([lake])), cache_root=tmp_path
+    )
+
+    assert sorted(len(way.points) for way in features.water) == [2, 3]
+    assert max(way.points[:, 0].max() for way in features.water) == pytest.approx(east + 0.01)
+    assert features.areas[0].outer[0][:, 0].max() == pytest.approx(east + 1.0)

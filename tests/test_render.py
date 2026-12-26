@@ -22,7 +22,7 @@ import pytest
 from PIL import Image
 
 from mapground.contours import DEFAULT_LINE_COUNT, DEFAULT_SMOOTHING
-from mapground.data import MapFeatures, Way
+from mapground.data import MapFeatures, WaterArea, Way
 from mapground.geo import Box
 from mapground.palettes import (
     COLOR_BINS,
@@ -295,6 +295,88 @@ def test_the_water_keeps_its_one_color_in_the_angle_color_mode(scene):
     options = RenderOptions(color_mode=ColorMode.ANGLE, water_color='#ff0000')
 
     assert color_count(scene, options, '#ff0000') > 1000
+
+
+def water_scene(width=0.2):
+    """A lake of two halves that touch at u = 0.5, with an island, and a sea in the east.
+
+    The center line of the river runs through the lake, and a street crosses it.
+    """
+    west, south, east, north = BOX.lonlat_bounds()
+
+    def ring(*pairs):
+        return np.array([(west + u * (east - west), north - v * (north - south)) for u, v in pairs])
+
+    def square(left, top, right, bottom):
+        return ring((left, top), (right, top), (right, bottom), (left, bottom))
+
+    areas = [
+        # The halves run in opposite directions, as they do in the real data.
+        WaterArea([square(0.5 - width, 0.3, 0.5, 0.7)], [square(0.35, 0.35, 0.45, 0.45)]),
+        WaterArea([square(0.5, 0.3, 0.5 + width, 0.7)[::-1]], []),
+    ]
+    water = [
+        Way('waterway', 'river', False, ring((0.1, 0.6), (0.9, 0.6))),
+        # The water is on the right of a coastline: this one runs south to north.
+        Way('coastline', 'coastline', False, ring((0.9, 1.2), (0.9, -0.2))),
+    ]
+    roads = [Way('road', 'motorway', True, ring((0.2, 0.5), (0.8, 0.5)))]
+    return Scene(BOX, dem(), MapFeatures(roads, water, areas), 'Hamburg')
+
+
+def pixel(surface, u, v):
+    """The RGB bytes of the pixel at a normalized position."""
+    pixels = surface_pixels(surface)
+    row, column = int(v * pixels.shape[0]), int(u * pixels.shape[1])
+    return tuple(int(channel) for channel in pixels[row, column][::-1])
+
+
+def test_the_filled_water_is_one_shape_with_its_islands():
+    options = RenderOptions(water_color='#ff0000', water_fill=True)
+    surface = render_surface(water_scene(), options, SIZE)
+    paper = tuple(int(channel) for channel in background_bytes()[::-1])
+
+    assert pixel(surface, 0.32, 0.5) == (255, 0, 0)
+    assert pixel(surface, 0.6, 0.65) == (255, 0, 0)
+    assert pixel(surface, 0.95, 0.05) == (255, 0, 0), 'the sea'
+    assert pixel(surface, 0.4, 0.4) != (255, 0, 0), 'the island'
+    assert pixel(surface, 0.02, 0.98) == paper, 'the land'
+    # Not a trace of the border between the halves, nor of the river line.
+    joint = surface_pixels(surface)[int(0.32 * SIZE):int(0.68 * SIZE), int(0.47 * SIZE):int(0.53 * SIZE)]
+    assert (joint == (0, 0, 255)).all()
+
+
+def test_the_joint_of_two_areas_is_filled_between_the_pixels():
+    """A joint in the middle of a pixel is where two separate fills leave a line."""
+    options = RenderOptions(water_color='#ff0000', water_fill=True)
+    surface = render_surface(water_scene(), options, SIZE + 1)
+    assert pixel(surface, 0.5, 0.65) == (255, 0, 0)
+
+
+def test_the_water_is_not_filled_by_default():
+    surface = render_surface(water_scene(), RenderOptions(water_color='#ff0000'), SIZE)
+    assert pixel(surface, 0.6, 0.65) != (255, 0, 0)
+    assert pixel(surface, 0.95, 0.5) != (255, 0, 0)
+
+
+def test_the_fill_goes_with_the_water():
+    options = RenderOptions(water=False, water_color='#ff0000', water_fill=True)
+    assert color_count(water_scene(), options, '#ff0000') == 0
+
+
+@pytest.mark.parametrize('color_mode', list(ColorMode))
+@pytest.mark.parametrize('dark', [True, False])
+def test_the_streets_stay_visible_on_water_in_the_palette_colors(color_mode, dark):
+    """A bridge takes the color of the water below it, so the fill is muted."""
+    options = RenderOptions(
+        style=Style.STREETS, palette=RED_TO_BLUE, color_mode=color_mode, water_fill=True
+    )
+    surface = render_surface(water_scene(), options, FINAL_SIZE // 4, dark)
+    bridge, water = pixel(surface, 0.6, 0.5), pixel(surface, 0.6, 0.55)
+    paper = tuple(int(channel) for channel in background_bytes(dark)[::-1])
+
+    assert max(abs(a - b) for a, b in zip(water, paper)) > 30
+    assert max(abs(a - b) for a, b in zip(bridge, water)) > 30
 
 
 def test_the_water_color_is_lightened_on_the_light_paper(scene):

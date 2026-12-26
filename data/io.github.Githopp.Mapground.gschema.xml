@@ -83,6 +83,11 @@
       <summary>Water</summary>
       <description>Whether rivers, lakes and the coastline are drawn, in every style.</description>
     </key>
+    <key name="water-fill" type="b">
+      <default>false</default>
+      <summary>Water fill</summary>
+      <description>Whether lakes, wide rivers and the sea are filled areas instead of outlines.</description>
+    </key>
     <key name="water-color-mode" type="s">
       <choices>
         <choice value="palette"/>

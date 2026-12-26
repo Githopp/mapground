@@ -104,6 +104,12 @@ def test_the_schema_carries_the_water_color_defaults(tmp_path):
     assert settings.get_value('water-color').unpack() == DEFAULT_WATER_COLOR
 
 
+def test_the_schema_leaves_the_water_unfilled(tmp_path):
+    settings = app_settings(tmp_path)
+
+    assert settings.get_value('water-fill').unpack() is RenderOptions().water_fill is False
+
+
 @pytest.mark.parametrize(
     'remembered',
     [
@@ -151,6 +157,7 @@ def test_the_schema_carries_the_water_color_defaults(tmp_path):
                 color_mode=ColorMode.ANGLE,
                 angle_deg=270.0,
                 water_color='#ff0000',
+                water_fill=True,
                 light_tone=1.0,
             ),
             palette_id='glacier',
@@ -180,6 +187,7 @@ def test_to_values_are_plain_python_values():
         'index-lines',
         'fade',
         'water',
+        'water-fill',
         'water-color-mode',
         'water-color',
         'light-tone',
@@ -209,6 +217,7 @@ def test_invalid_values_fall_back():
             'index-lines': None,
             'fade': 1,
             'water': 'no',
+            'water-fill': 'yes',
             'water-color-mode': 'nope',
             'water-color': 'red',
             'light-tone': 'sepia',
@@ -230,6 +239,7 @@ def test_invalid_values_fall_back():
     assert remembered.options.index_lines is False
     assert remembered.options.fade is True
     assert remembered.options.water is True
+    assert remembered.options.water_fill is False
     assert remembered.options.water_color is None
     assert remembered.water_custom_color == DEFAULT_WATER_COLOR
     assert remembered.options.light_tone == DEFAULT_LIGHT_TONE
@@ -388,6 +398,7 @@ def test_save_and_load_round_trip(tmp_path):
             index_lines=True,
             fade=False,
             water=False,
+            water_fill=True,
             water_color='#ff0000',
         ),
         palette_id=CUSTOM_ID,
@@ -423,6 +434,7 @@ def test_save_writes_the_types_of_the_schema(tmp_path):
         'index-lines': 'b',
         'fade': 'b',
         'water': 'b',
+        'water-fill': 'b',
         'water-color-mode': 's',
         'water-color': 's',
         'light-tone': 'd',

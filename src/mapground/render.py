@@ -56,6 +56,7 @@ from .palettes import (
     sample,
 )
 from .wallpaper import FORMATS
+from .water import clip_ring, oriented, sea_rings
 
 #: Side of the finished wallpaper in pixels; the line widths are given for it.
 FINAL_SIZE = 4096
@@ -84,6 +85,15 @@ MIN_WIDTH = 0.6
 
 #: The color bin of a batch that draws all the water in one color.
 WATER_BIN = -1
+
+#: Filled water reaches this far over the edge of the picture, in 0..1, so that
+#: the edge itself is never the soft border of a shape.
+FILL_MARGIN = 0.01
+
+#: How strong the palette color of filled water is, 0 being the background. In
+#: its full color the water would swallow the streets on the bridges, which take
+#: the same color from the palette. A water color of its own is not muted.
+PALETTE_FILL_STRENGTH = 0.4
 
 #: In the combined style the contours step back behind the streets.
 COMBINED_CONTOUR_ALPHA = 0.5
@@ -134,6 +144,7 @@ class RenderOptions:
     light_tone: float = DEFAULT_LIGHT_TONE
     dark_tone: float = DEFAULT_DARK_TONE
     water_color: str | None = None
+    water_fill: bool = False
 
 
 def needs_roads(options: RenderOptions) -> bool:
@@ -169,6 +180,7 @@ class Scene:
         self._height_grid: np.ndarray | None = None
         self._height_range: tuple[float, float] | None = None
         self._projected: list[tuple[Way, np.ndarray, np.ndarray]] | None = None
+        self._water_shapes: list[tuple[list[np.ndarray], float]] | None = None
 
     def with_features(self, features: MapFeatures | None) -> "Scene":
         """A new Scene of the same box, heights and place with these features; shares the cached contours and height grid (not the projected ways)."""
@@ -223,6 +235,17 @@ class Scene:
                 self._projected = self._project(self.features)
             return self._projected
 
+    def water_shapes(self) -> list[tuple[list[np.ndarray], float]]:
+        """The water to fill as (rings in 0..1, height): each lake, river piece and the sea.
+
+        The rings are for one fill with the nonzero winding rule, see `water`. A
+        shape has one height, because the surface of water is flat.
+        """
+        with self._lock:
+            if self._water_shapes is None:
+                self._water_shapes = self._shape_water(self.features)
+            return self._water_shapes
+
     def _height_source(self) -> np.ndarray:
         """The filled and smoothed height grid behind `height_t`, cached."""
         with self._lock:
@@ -261,6 +284,42 @@ class Scene:
                 (way, normalized, self.height_t(normalized[:, 0], normalized[:, 1]))
             )
         return projected
+
+    def _shape_water(
+        self, features: MapFeatures | None
+    ) -> list[tuple[list[np.ndarray], float]]:
+        """Clip the water areas of the box once, and close the sea at its edge."""
+        if features is None:
+            return []
+        shapes = []
+        for area in features.areas:
+            outer = self._clip_rings(area.outer, True)
+            if outer:
+                shapes.append(outer + self._clip_rings(area.inner, False))
+        sea = sea_rings(
+            [self._normalize(way.points) for way in features.water if way.kind == 'coastline']
+        )
+        if sea:
+            shapes.append(sea)
+        return [(rings, self._shore_height(rings)) for rings in shapes]
+
+    def _clip_rings(self, rings: list[np.ndarray], clockwise: bool) -> list[np.ndarray]:
+        """The parts of lon/lat rings in the picture, normalized and in one direction."""
+        found = []
+        for ring in rings:
+            clipped = clip_ring(oriented(self._normalize(ring), clockwise), FILL_MARGIN)
+            if clipped is not None:
+                found.append(clipped)
+        return found
+
+    def _shore_height(self, rings: list[np.ndarray]) -> float:
+        """The height of a water shape: the median along its shore."""
+        shore = np.concatenate(rings)
+        return float(np.median(self.height_t(shore[:, 0], shore[:, 1])))
+
+    def _normalize(self, points: np.ndarray) -> np.ndarray:
+        """Lon/lat points as (n, 2) normalized coordinates of the box."""
+        return np.column_stack(self.box.to_normalized(points[:, 0], points[:, 1]))
 
 
 def wallpaper_title(scene: Scene, options: RenderOptions) -> str:
@@ -333,7 +392,7 @@ class _Painter:
             self.water_rgb = parse_hex(color)
         self.grid = 0.25 if size >= 1024 else 0.5
         self.batches: dict[tuple[float, int, float], list[tuple[np.ndarray, bool]]] = {}
-        self.gradients: dict[float, cairo.LinearGradient] = {}
+        self.gradients: dict[tuple[float, float], cairo.LinearGradient] = {}
 
     def paint(self, ctx: cairo.Context) -> None:
         """Fill the background, collect every line and stroke the batches."""
@@ -350,6 +409,12 @@ class _Painter:
             self._add_contours(contours)
         if self.options.water:
             self._add_water()
+            if self.options.water_fill:
+                # The fill covers the contours and the center lines of the rivers,
+                # and the streets come after it, so the bridges stay visible.
+                self._stroke(ctx)
+                self.batches.clear()
+                self._fill_water(ctx)
         if needs_roads(self.options):
             self._add_roads()
         if contours is not None and self.options.peaks:
@@ -414,6 +479,31 @@ class _Painter:
                 # The height only picks the bins, and the water has its own.
                 self._add(path, width, 0.0, 1.0, fade=False, color_bin=WATER_BIN)
 
+    def _fill_water(self, ctx: cairo.Context) -> None:
+        """Fill the lakes, the rivers and the sea, one path for each color.
+
+        One path makes one shape of the pieces of a river: filled one by one, the
+        soft borders of two neighbors would leave a thin line between them.
+        """
+        by_bin: dict[int, list[np.ndarray]] = {}
+        for rings, t in self.scene.water_shapes():
+            if self.water_rgb is not None:
+                color_bin = WATER_BIN
+            elif self.options.color_mode is ColorMode.ANGLE:
+                color_bin = 0
+            else:
+                color_bin = bin_index(t)
+            by_bin.setdefault(color_bin, []).extend(rings)
+        strength = PALETTE_FILL_STRENGTH if self.water_rgb is None else 1.0
+        ctx.set_fill_rule(cairo.FILL_RULE_WINDING)
+        for color_bin, rings in by_bin.items():
+            self._set_source(ctx, color_bin, 1.0, strength)
+            for ring in rings:
+                points = self._simplify(ring * self.size)
+                if points is not None:
+                    self._trace(ctx, points, True)
+            ctx.fill()
+
     def _add_runs(self, points: np.ndarray, heights: np.ndarray, width: float) -> None:
         """Split a way into runs of one height bin, so it changes color along its length.
 
@@ -468,36 +558,56 @@ class _Painter:
             self._set_source(ctx, color_bin, alpha)
             ctx.set_line_width(width)
             for points, closed in paths:
-                xs = points[:, 0].tolist()
-                ys = points[:, 1].tolist()
-                ctx.move_to(xs[0], ys[0])
-                for x, y in zip(xs[1:], ys[1:]):
-                    ctx.line_to(x, y)
-                if closed:
-                    ctx.close_path()
+                self._trace(ctx, points, closed)
             ctx.stroke()
 
-    def _set_source(self, ctx: cairo.Context, color_bin: int, alpha: float) -> None:
-        """Select the color of a batch: the water, a palette color, or the angle gradient."""
-        if color_bin == WATER_BIN and self.water_rgb is not None:
-            ctx.set_source_rgba(*self.water_rgb, alpha)
-        elif self.options.color_mode is ColorMode.ANGLE:
-            ctx.set_source(self._gradient(alpha))
-        else:
-            red, green, blue = self.colors[color_bin]
-            ctx.set_source_rgba(red, green, blue, alpha)
+    @staticmethod
+    def _trace(ctx: cairo.Context, points: np.ndarray, closed: bool) -> None:
+        """Add one sub-path to the current path of the context."""
+        xs = points[:, 0].tolist()
+        ys = points[:, 1].tolist()
+        ctx.move_to(xs[0], ys[0])
+        for x, y in zip(xs[1:], ys[1:]):
+            ctx.line_to(x, y)
+        if closed:
+            ctx.close_path()
 
-    def _gradient(self, alpha: float) -> cairo.LinearGradient:
-        """The position gradient with one opacity, cached per opacity."""
-        found = self.gradients.get(alpha)
+    def _set_source(
+        self, ctx: cairo.Context, color_bin: int, alpha: float, strength: float = 1.0
+    ) -> None:
+        """Select the color of a batch: the water, a palette color, or the angle gradient.
+
+        A strength below 1 mixes the color with the background. Unlike an opacity
+        that still covers the lines below.
+        """
+        if color_bin == WATER_BIN and self.water_rgb is not None:
+            ctx.set_source_rgba(*self._muted(self.water_rgb, strength), alpha)
+        elif self.options.color_mode is ColorMode.ANGLE:
+            ctx.set_source(self._gradient(alpha, strength))
+        else:
+            ctx.set_source_rgba(*self._muted(self.colors[color_bin], strength), alpha)
+
+    def _muted(
+        self, rgb: tuple[float, float, float], strength: float
+    ) -> tuple[float, ...]:
+        """A color mixed with the background; strength 1 is the color itself."""
+        return tuple(
+            strength * channel + (1.0 - strength) * paper
+            for channel, paper in zip(rgb, self.background)
+        )
+
+    def _gradient(self, alpha: float, strength: float = 1.0) -> cairo.LinearGradient:
+        """The position gradient, cached per opacity and strength."""
+        key = (alpha, strength)
+        found = self.gradients.get(key)
         if found is None:
             x0, y0, x1, y1 = angle_gradient_endpoints(self.options.angle_deg, self.size)
             found = cairo.LinearGradient(x0, y0, x1, y1)
             for index in range(GRADIENT_STOPS):
                 position = index / (GRADIENT_STOPS - 1)
-                red, green, blue = sample(self.palette, position)
+                red, green, blue = self._muted(sample(self.palette, position), strength)
                 found.add_color_stop_rgba(position, red, green, blue, alpha)
-            self.gradients[alpha] = found
+            self.gradients[key] = found
         return found
 
     def _simplify(self, points: np.ndarray) -> np.ndarray | None:

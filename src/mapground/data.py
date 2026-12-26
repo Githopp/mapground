@@ -24,7 +24,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -40,6 +40,7 @@ from .geo import (
     tiles_covering,
     zoom_for_resolution,
 )
+from .water import join_rings
 
 USER_AGENT = 'Mapground/0.1 (io.github.Githopp.Mapground)'
 TERRARIUM_URL = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'
@@ -179,22 +180,29 @@ def fetch_dem(
 def build_query(box: Box, roads: bool, minor: bool, water: bool) -> str:
     """The Overpass QL query of a box; an empty string when nothing is asked for.
 
-    The bbox after `out geom` clips the geometry, so a way that leaves the box
-    has null nodes for the parts outside it.
+    The bbox after the first `out geom` clips the geometry of the roads and the
+    waterways, so a way that leaves the box has null nodes for the parts outside
+    it. The lakes, the river areas and the coastlines come whole: a clipped
+    outline has no inside that could be filled.
     """
     bbox = _bbox(box)
-    parts = []
+    lines, areas = [], []
     if roads:
         classes = MAJOR_ROAD_CLASSES + (MINOR_ROAD_CLASSES if minor else ())
-        parts.append(f'way["highway"~"^({"|".join(classes)})$"]{bbox};')
+        lines.append(f'way["highway"~"^({"|".join(classes)})$"]{bbox};')
     if water:
-        parts.append(f'way["waterway"~"^({"|".join(WATERWAY_CLASSES)})$"]{bbox};')
-        parts.append(f'way["natural"="water"]{bbox};')
-        parts.append(f'relation["natural"="water"]{bbox};')
-        parts.append(f'way["natural"="coastline"]{bbox};')
-    if not parts:
+        lines.append(f'way["waterway"~"^({"|".join(WATERWAY_CLASSES)})$"]{bbox};')
+        areas.append(f'way["natural"="water"]{bbox};')
+        areas.append(f'relation["natural"="water"]{bbox};')
+        areas.append(f'way["natural"="coastline"]{bbox};')
+    if not lines and not areas:
         return ''
-    return f'[out:json][timeout:120];({"".join(parts)});out geom{bbox} qt;'
+    query = '[out:json][timeout:120];'
+    if lines:
+        query += f'({"".join(lines)});out geom{bbox} qt;'
+    if areas:
+        query += f'({"".join(areas)});out geom qt;'
+    return query
 
 
 @dataclass
@@ -208,11 +216,24 @@ class Way:
 
 
 @dataclass
+class WaterArea:
+    """One lake or one piece of a river: closed rings of (lon, lat), and its islands."""
+
+    outer: list[np.ndarray]
+    inner: list[np.ndarray]
+
+
+@dataclass
 class MapFeatures:
-    """The map features of a box: the roads and everything that is water."""
+    """The map features of a box: the roads and everything that is water.
+
+    `water` has the lines to draw and `areas` the closed areas to fill, so a lake
+    is in both of them. A coastline is only a line: `water.sea_rings` closes it.
+    """
 
     roads: list[Way]
     water: list[Way]
+    areas: list[WaterArea] = field(default_factory=list)
 
 
 def parse_overpass(body: bytes) -> MapFeatures:
@@ -241,20 +262,25 @@ def parse_overpass(body: bytes) -> MapFeatures:
 
     roads: list[Way] = []
     water: list[Way] = []
+    areas: list[WaterArea] = []
+    outlines = _outline_ids(elements)
     for element in elements:
         if not isinstance(element, dict):
             continue
         if element.get('type') == 'relation':
             water.extend(_relation_ways(element))
+            areas.extend(_relation_areas(element))
             continue
         kind, cls = _way_kind(element.get('tags'))
         if kind is None:
             continue
+        if kind == 'water' and element.get('id') not in outlines:
+            areas.extend(_way_areas(element))
         major = kind == 'road' and cls in MAJOR_ROAD_CLASSES
         for points in _geometry_runs(element.get('geometry')):
             way = Way(kind=kind, cls=cls, major=major, points=points)
             (roads if kind == 'road' else water).append(way)
-    return MapFeatures(roads=roads, water=water)
+    return MapFeatures(roads=roads, water=water, areas=areas)
 
 
 def fetch_features(
@@ -270,7 +296,8 @@ def fetch_features(
 
     Minor roads are asked for only when the box is small enough for them, and
     water outlines smaller than min_water_fraction of the box in both width and
-    height are dropped: ponds are noise.
+    height are dropped: ponds are noise. An area that small stays when it is a
+    piece of a larger water. The water lines are cut to the box.
     """
     if not roads and not water:
         return MapFeatures(roads=[], water=[])
@@ -286,8 +313,11 @@ def fetch_features(
     return MapFeatures(
         roads=features.roads,
         water=[
-            way for way in features.water if _large_enough(way, box, min_water_fraction)
+            way
+            for way in _cut_to_box(features.water, box)
+            if _large_enough(way, box, min_water_fraction)
         ],
+        areas=_large_areas(features.areas, box, min_water_fraction),
     )
 
 
@@ -524,12 +554,107 @@ def _relation_ways(element: dict) -> list[Way]:
     return ways
 
 
+def _outline_ids(elements: list) -> set[int]:
+    """The ids of the ways that are an outer line of a water relation.
+
+    Some lakes are tagged on the relation and on its outer way too. The way alone
+    knows nothing about the islands, so it must not be filled as well.
+    """
+    return {
+        member.get('ref')
+        for element in elements
+        if isinstance(element, dict) and element.get('type') == 'relation'
+        for member in element.get('members') or ()
+        if isinstance(member, dict)
+        and member.get('type') == 'way'
+        and member.get('role') != 'inner'
+    }
+
+
+def _way_areas(element: dict) -> list[WaterArea]:
+    """The area of a water way, or nothing when its outline is not closed."""
+    rings = join_rings(_geometry_runs(element.get('geometry')))
+    return [WaterArea(outer=rings, inner=[])] if rings else []
+
+
+def _relation_areas(element: dict) -> list[WaterArea]:
+    """The area of a water relation, or nothing when no outer ring closes."""
+    outer: list[np.ndarray] = []
+    inner: list[np.ndarray] = []
+    for member in element.get('members') or ():
+        if not isinstance(member, dict) or member.get('type') != 'way':
+            continue
+        lines = inner if member.get('role') == 'inner' else outer
+        lines.extend(_geometry_runs(member.get('geometry')))
+    rings = join_rings(outer)
+    return [WaterArea(outer=rings, inner=join_rings(inner))] if rings else []
+
+
+def _cut_to_box(ways: list[Way], box: Box) -> list[Way]:
+    """The ways without the segments that lie on the far side of a box edge.
+
+    A segment that crosses the edge stays whole, so a line still reaches the edge
+    of the picture and no coastline gets a gap inside it.
+    """
+    west, south, east, north = box.lonlat_bounds()
+    cut = []
+    for way in ways:
+        lon, lat = way.points[:, 0], way.points[:, 1]
+        near = np.ones(lon.size - 1, dtype=bool)
+        for values, low, high in ((lon, west, east), (lat, south, north)):
+            near &= np.maximum(values[:-1], values[1:]) >= low
+            near &= np.minimum(values[:-1], values[1:]) <= high
+        if near.all():
+            cut.append(way)
+            continue
+        edges = np.flatnonzero(np.diff(np.concatenate(([0], near, [0]))))
+        for start, stop in zip(edges[::2].tolist(), edges[1::2].tolist()):
+            cut.append(replace(way, points=way.points[start:stop + 1]))
+    return cut
+
+
+def _large_areas(
+    areas: list[WaterArea], box: Box, min_fraction: float
+) -> list[WaterArea]:
+    """The areas that are large, and the small ones that share a node with them.
+
+    A river is mapped in pieces, and a lock or a short piece under a bridge is
+    smaller than a pond. Without it the filled river would have a gap.
+    """
+    large = [
+        any(_spans(ring, box, min_fraction) for ring in area.outer) for area in areas
+    ]
+    if all(large):
+        return areas
+    by_node: dict[tuple[float, float], list[int]] = {}
+    nodes = [
+        {tuple(node) for ring in area.outer + area.inner for node in ring.tolist()}
+        for area in areas
+    ]
+    for index, own in enumerate(nodes):
+        for node in own:
+            by_node.setdefault(node, []).append(index)
+    waiting = [index for index, is_large in enumerate(large) if is_large]
+    while waiting:
+        for node in nodes[waiting.pop()]:
+            for neighbor in by_node.pop(node, ()):
+                if not large[neighbor]:
+                    large[neighbor] = True
+                    waiting.append(neighbor)
+    return [area for area, is_large in zip(areas, large) if is_large]
+
+
 def _large_enough(way: Way, box: Box, min_fraction: float) -> bool:
     """Whether a water outline covers enough of the box to be drawn."""
-    if way.kind != 'water' or min_fraction <= 0.0:
+    return way.kind != 'water' or _spans(way.points, box, min_fraction)
+
+
+def _spans(points: np.ndarray, box: Box, min_fraction: float) -> bool:
+    """Whether a line is as wide or as high as this fraction of the box."""
+    if min_fraction <= 0.0:
         return True
-    lon = way.points[:, 0]
-    lat = way.points[:, 1]
+    lon = points[:, 0]
+    lat = points[:, 1]
     west, north = box.to_normalized(float(lon.min()), float(lat.max()))
     east, south = box.to_normalized(float(lon.max()), float(lat.min()))
     return east - west >= min_fraction or south - north >= min_fraction

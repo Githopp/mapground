@@ -70,6 +70,7 @@ _KEYS = (
     ('index-lines', 'b'),
     ('fade', 'b'),
     ('water', 'b'),
+    ('water-fill', 'b'),
     ('water-color-mode', 's'),
     ('water-color', 's'),
     ('light-tone', 'd'),
@@ -115,6 +116,7 @@ def from_values(values: Mapping[str, object]) -> StoredOptions:
         index_lines=_flag(values.get('index-lines'), False),
         fade=_flag(values.get('fade'), True),
         water=_flag(values.get('water'), True),
+        water_fill=_flag(values.get('water-fill'), False),
         light_tone=_clamped_float(
             values.get('light-tone'), TONE_RANGE, DEFAULT_LIGHT_TONE
         ),
@@ -153,6 +155,7 @@ def to_values(stored: StoredOptions) -> dict[str, object]:
         'index-lines': options.index_lines,
         'fade': options.fade,
         'water': options.water,
+        'water-fill': options.water_fill,
         'water-color-mode': (
             WATER_MODE_CUSTOM
             if options.water_color is not None

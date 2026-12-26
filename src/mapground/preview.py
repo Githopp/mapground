@@ -112,6 +112,7 @@ class PreviewPage(Adw.NavigationPage):
     index_row = Gtk.Template.Child()
     fade_row = Gtk.Template.Child()
     water_row = Gtk.Template.Child()
+    water_fill_row = Gtk.Template.Child()
     water_color_row = Gtk.Template.Child()
     water_custom_row = Gtk.Template.Child()
     water_color_button = Gtk.Template.Child()
@@ -216,6 +217,7 @@ class PreviewPage(Adw.NavigationPage):
         self.index_row.set_active(options.index_lines)
         self.fade_row.set_active(options.fade)
         self.water_row.set_active(options.water)
+        self.water_fill_row.set_active(options.water_fill)
         self.water_color_row.set_selected(
             WATER_COLOR_CUSTOM
             if options.water_color is not None
@@ -308,6 +310,7 @@ class PreviewPage(Adw.NavigationPage):
         self.index_row.connect('notify::active', self._on_index_changed)
         self.fade_row.connect('notify::active', self._on_fade_changed)
         self.water_row.connect('notify::active', self._on_water_changed)
+        self.water_fill_row.connect('notify::active', self._on_water_fill_changed)
         self.water_color_row.connect('notify::selected', self._on_water_color_changed)
         self.water_color_button.connect('notify::rgba', self._on_water_color_picked)
         self.format_row.connect('notify::selected', self._on_format_changed)
@@ -320,8 +323,9 @@ class PreviewPage(Adw.NavigationPage):
         self.contours_group.set_sensitive(options.style is not Style.STREETS)
         self.angle_row.set_visible(options.color_mode is ColorMode.ANGLE)
         self.custom_row.set_visible(self._stored.palette_id == CUSTOM_ID)
-        # Without the water there is nothing to color, and the picker is only
-        # there when the water has a color of its own.
+        # Without the water there is nothing to fill or to color, and the picker
+        # is only there when the water has a color of its own.
+        self.water_fill_row.set_sensitive(options.water)
         self.water_color_row.set_sensitive(options.water)
         self.water_custom_row.set_sensitive(options.water)
         self.water_custom_row.set_visible(options.water_color is not None)
@@ -465,6 +469,10 @@ class PreviewPage(Adw.NavigationPage):
     def _on_water_changed(self, row: Adw.SwitchRow, pspec) -> None:
         """Whether the rivers, the lakes and the coastline are drawn."""
         self._set_options(water=row.get_active())
+
+    def _on_water_fill_changed(self, row: Adw.SwitchRow, pspec) -> None:
+        """Whether the lakes, the wide rivers and the sea are filled areas."""
+        self._set_options(water_fill=row.get_active())
 
     def _on_water_color_changed(self, row: Adw.ComboRow, pspec) -> None:
         """Whether the water follows the palette or takes one color of its own."""
