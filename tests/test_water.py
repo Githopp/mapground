@@ -13,7 +13,15 @@ an island takes the turn back: that is what the nonzero fill of cairo paints.
 import numpy as np
 import pytest
 
-from mapground.water import clip_ring, join_rings, oriented, sea_rings, signed_area
+from mapground.water import (
+    SMOOTH_SIGMA,
+    SmoothLines,
+    clip_ring,
+    join_rings,
+    oriented,
+    sea_rings,
+    signed_area,
+)
 
 
 def line(*pairs):
@@ -141,3 +149,97 @@ def test_coastlines_that_contradict_each_other_fill_nothing():
 
 def test_no_coastline_is_no_sea():
     assert sea_rings([]) == []
+
+
+def sharpest_turn(course):
+    """The largest change of direction along a line, in degrees."""
+    steps = np.diff(course, axis=0)
+    angles = np.unwrap(np.arctan2(steps[:, 1], steps[:, 0]))
+    return np.degrees(np.abs(np.diff(angles)).max())
+
+
+def test_smoothing_rounds_a_quay_step_and_keeps_the_ends():
+    step = SMOOTH_SIGMA
+    quay = line((0.1, 0.5), (0.5, 0.5), (0.5, 0.5 + step), (0.9, 0.5 + step))
+    course = SmoothLines([quay]).apply(quay)
+    assert sharpest_turn(quay) == pytest.approx(90.0)
+    assert sharpest_turn(course) < 30.0
+    assert course[0].tolist() == [0.1, 0.5]
+    assert course[-1].tolist() == [0.9, 0.5 + step]
+
+
+def test_smoothing_leaves_a_straight_line_without_new_points():
+    straight = line((0.1, 0.2), (0.5, 0.4), (0.9, 0.6))
+    assert SmoothLines([straight]).apply(straight) == pytest.approx(straight)
+
+
+def test_a_line_is_smooth_where_two_ways_meet():
+    """The ends of the two ways are one node, and not a corner that stays."""
+    first, second = line((0.1, 0.5), (0.5, 0.5)), line((0.5, 0.5), (0.5, 0.9))
+    network = SmoothLines([first, second])
+    start, end = network.apply(first), network.apply(second)
+    assert start[-1].tolist() == end[0].tolist() != [0.5, 0.5]
+    assert sharpest_turn(np.concatenate((start, end[1:]))) < 30.0
+
+
+def test_a_fork_stays_connected():
+    trunk = line((0.1, 0.5), (0.5, 0.5), (0.9, 0.6))
+    branch = line((0.5, 0.5), (0.6, 0.9))
+    network = SmoothLines([trunk, branch])
+    assert [0.5, 0.5] in network.apply(trunk).tolist()
+    assert network.apply(branch)[0].tolist() == [0.5, 0.5]
+
+
+def test_a_shared_edge_is_the_same_curve_in_both_directions():
+    bend = line((0.1, 0.5), (0.5, 0.5), (0.5, 0.9))
+    network = SmoothLines([bend])
+    assert network.apply(bend[::-1]).tolist() == network.apply(bend)[::-1].tolist()
+
+
+def test_the_shore_passes_the_joint_of_two_river_pieces():
+    """Two pieces with a small step at their joint, both with the water on the right."""
+    low, high = 0.6, 0.6 + SMOOTH_SIGMA
+    west = line((0.1, 0.4), (0.5, 0.4), (0.5, low), (0.1, low), (0.1, 0.4))
+    east = line(
+        (0.5, 0.4), (0.9, 0.4), (0.9, high), (0.5, high), (0.5, low), (0.5, 0.4)
+    )
+    network = SmoothLines([], [west, east])
+    pieces = [network.apply(west), network.apply(east)]
+
+    # The joint has the same ends in both of the pieces, so no gap opens there.
+    shared = set(map(tuple, pieces[0].tolist())) & set(map(tuple, pieces[1].tolist()))
+    assert len(shared) == 2
+    for u in (0.45, 0.499, 0.501, 0.55):
+        assert [winding(pieces, u, v) for v in (0.39, 0.41, 0.59, 0.62)] == [0, 1, 1, 0]
+    # The straight shore on the other side does not notice the joint.
+    top = np.concatenate(pieces)
+    top = top[(top[:, 1] < 0.5) & (np.abs(top[:, 0] - 0.5) < 0.3)]
+    assert top[:, 1] == pytest.approx(0.4)
+
+
+def test_smoothing_keeps_the_size_of_a_small_round_pond():
+    angles = np.linspace(0.0, 2.0 * np.pi, 41)
+    pond = 0.5 + 0.004 * np.column_stack((np.cos(angles), np.sin(angles)))
+    pond[-1] = pond[0]
+    course = SmoothLines([], [pond]).apply(pond)
+    assert course[0].tolist() == course[-1].tolist()
+    assert signed_area(course) == pytest.approx(signed_area(pond), rel=0.02)
+
+
+def test_a_narrow_canal_stays_open_and_long():
+    """It is narrower than the smoothing reaches, and its end is hardly shorter."""
+    half = SMOOTH_SIGMA / 4.0
+    canal = line(
+        (0.2, 0.5 - half), (0.8, 0.5 - half), (0.8, 0.5 + half), (0.2, 0.5 + half),
+        (0.2, 0.5 - half),
+    )
+    course = SmoothLines([], [canal]).apply(canal)
+    assert all(winding([course], u, 0.5) == 1 for u in (0.21, 0.5, 0.79))
+    assert course[:, 0].max() > 0.8 - SMOOTH_SIGMA
+
+
+def test_the_far_shore_of_a_large_lake_is_left_alone():
+    lake = line((0.5, 0.5), (9.0, 0.5), (9.0, 9.0), (0.5, 9.0), (0.5, 0.5))
+    course = SmoothLines([], [lake]).apply(lake).tolist()
+    assert [9.0, 9.0] in course
+    assert [0.5, 0.5] not in course

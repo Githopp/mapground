@@ -56,7 +56,7 @@ from .palettes import (
     sample,
 )
 from .wallpaper import FORMATS
-from .water import clip_ring, oriented, sea_rings
+from .water import SmoothLines, clip_ring, oriented, sea_rings
 
 #: Side of the finished wallpaper in pixels; the line widths are given for it.
 FINAL_SIZE = 4096
@@ -181,6 +181,7 @@ class Scene:
         self._height_range: tuple[float, float] | None = None
         self._projected: list[tuple[Way, np.ndarray, np.ndarray]] | None = None
         self._water_shapes: list[tuple[list[np.ndarray], float]] | None = None
+        self._shores: SmoothLines | None = None
 
     def with_features(self, features: MapFeatures | None) -> "Scene":
         """A new Scene of the same box, heights and place with these features; shares the cached contours and height grid (not the projected ways)."""
@@ -268,18 +269,25 @@ class Scene:
     def _project(
         self, features: MapFeatures | None
     ) -> list[tuple[Way, np.ndarray, np.ndarray]]:
-        """Project the ways of the box once, roads first and water after them."""
+        """Project the ways of the box once, roads first and water after them.
+
+        The water is smoothed on the way, the streets are not.
+        """
         if features is None:
             return []
+        rivers = SmoothLines(
+            [self._normalize(way.points) for way in features.water if way.kind == 'waterway']
+        )
         projected = []
         for way in list(features.roads) + list(features.water):
             points = np.asarray(way.points, dtype=float)
             if points.ndim != 2 or points.shape[0] < 2 or points.shape[1] < 2:
                 continue
-            u, v = self.box.to_normalized(points[:, 0], points[:, 1])
-            normalized = np.column_stack(
-                (np.atleast_1d(u).astype(float), np.atleast_1d(v).astype(float))
-            )
+            normalized = self._normalize(points)
+            if way.kind == 'waterway':
+                normalized = rivers.apply(normalized)
+            elif way.kind != 'road':
+                normalized = self._shore_lines().apply(normalized)
             projected.append(
                 (way, normalized, self.height_t(normalized[:, 0], normalized[:, 1]))
             )
@@ -297,17 +305,46 @@ class Scene:
             if outer:
                 shapes.append(outer + self._clip_rings(area.inner, False))
         sea = sea_rings(
-            [self._normalize(way.points) for way in features.water if way.kind == 'coastline']
+            [
+                self._shore_lines().apply(self._normalize(way.points))
+                for way in features.water
+                if way.kind == 'coastline'
+            ]
         )
         if sea:
             shapes.append(sea)
         return [(rings, self._shore_height(rings)) for rings in shapes]
 
+    def _shore_lines(self) -> SmoothLines:
+        """The smooth shores of the lakes, the rivers and the sea, cached.
+
+        The outlines and the filled areas both take them, so they fit together.
+        """
+        with self._lock:
+            if self._shores is None:
+                features = self.features
+                lines, rings = [], []
+                for way in features.water:
+                    if way.kind == 'coastline':
+                        rings.append(self._normalize(way.points))
+                    elif way.kind == 'water':
+                        lines.append(self._normalize(way.points))
+                for area in features.areas:
+                    rings.extend(self._closed_rings(area.outer, True))
+                    rings.extend(self._closed_rings(area.inner, False))
+                self._shores = SmoothLines(lines, rings)
+            return self._shores
+
+    def _closed_rings(self, rings: list[np.ndarray], clockwise: bool) -> list[np.ndarray]:
+        """Lon/lat rings, normalized, in one direction and with the first point repeated."""
+        turned = [oriented(self._normalize(ring), clockwise) for ring in rings]
+        return [np.concatenate((ring, ring[:1])) for ring in turned]
+
     def _clip_rings(self, rings: list[np.ndarray], clockwise: bool) -> list[np.ndarray]:
-        """The parts of lon/lat rings in the picture, normalized and in one direction."""
+        """The parts of lon/lat rings in the picture, smooth and in one direction."""
         found = []
-        for ring in rings:
-            clipped = clip_ring(oriented(self._normalize(ring), clockwise), FILL_MARGIN)
+        for ring in self._closed_rings(rings, clockwise):
+            clipped = clip_ring(self._shore_lines().apply(ring)[:-1], FILL_MARGIN)
             if clipped is not None:
                 found.append(clipped)
         return found

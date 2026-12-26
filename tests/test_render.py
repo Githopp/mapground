@@ -346,6 +346,32 @@ def test_the_filled_water_is_one_shape_with_its_islands():
     assert (joint == (0, 0, 255)).all()
 
 
+def test_the_water_is_smooth_and_the_streets_are_not():
+    """The corners of the lake are rounded, in its outline as well as in its fill."""
+    west, south, east, north = BOX.lonlat_bounds()
+    corners = [(0.2, 0.2), (0.6, 0.2), (0.6, 0.6), (0.2, 0.6), (0.2, 0.2)]
+    square = np.array(
+        [(west + u * (east - west), north - v * (north - south)) for u, v in corners]
+    )
+    scene = Scene(
+        BOX,
+        dem(),
+        MapFeatures(
+            roads=[Way('road', 'residential', False, square)],
+            water=[Way('water', 'water', False, square)],
+            areas=[WaterArea([square[:-1]], [])],
+        ),
+    )
+    (_, road, _), (_, outline, _) = scene.projected()
+    assert road == pytest.approx(np.array(corners), abs=1e-3)
+    distances = np.hypot(*(outline - road[2]).T)
+    assert 0.0005 < distances.min() < 0.005
+    ((ring,), _), = scene.water_shapes()
+    assert {tuple(point) for point in ring.tolist()} == {
+        tuple(point) for point in outline.tolist()
+    }
+
+
 def test_the_joint_of_two_areas_is_filled_between_the_pixels():
     """A joint in the middle of a pixel is where two separate fills leave a line."""
     options = RenderOptions(water_color='#ff0000', water_fill=True)
