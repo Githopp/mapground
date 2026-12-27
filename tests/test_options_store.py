@@ -13,6 +13,7 @@ reading or writing the settings of the user.
 
 import shutil
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -31,6 +32,7 @@ from mapground.options_store import (
     save,
     to_values,
     with_choice,
+    with_palette,
 )
 from mapground.palettes import (
     DEFAULT_DARK_TONE,
@@ -382,6 +384,48 @@ def test_with_choice_falls_back_on_an_unknown_palette():
 
     assert chosen.palette_id == 'lab'
     assert chosen.options.palette == preset('lab')
+
+
+@pytest.mark.parametrize('before', PRESETS, ids=lambda palette: palette.id)
+def test_with_palette_starts_custom_from_the_palette_before(before):
+    remembered = from_values(
+        {'palette': before.id, 'custom-colors': ['#123456', '#abcdef']}
+    )
+    chosen = with_palette(remembered, CUSTOM_ID)
+
+    assert chosen.palette_id == CUSTOM_ID
+    assert chosen.custom_colors == before.stops
+    assert chosen.options.palette == Palette.custom(list(before.stops))
+    # The same stops draw the same picture, so the page skips the render.
+    assert chosen.options.palette.stops == remembered.options.palette.stops
+    # The copy survives a restart.
+    assert from_values(to_values(chosen)) == chosen
+
+
+def test_with_palette_takes_a_preset_and_keeps_the_rest():
+    remembered = from_values(
+        {
+            'style': 'streets',
+            'palette': CUSTOM_ID,
+            'custom-colors': ['#123456', '#abcdef'],
+            'line-count': 40,
+            'format': 'png',
+        }
+    )
+    chosen = with_palette(remembered, 'ember')
+
+    assert chosen.palette_id == 'ember'
+    assert chosen.options == replace(remembered.options, palette=preset('ember'))
+    assert chosen.custom_colors == ('#123456', '#abcdef')
+    assert chosen.fmt == 'png'
+
+
+def test_with_palette_keeps_the_custom_colors_when_custom_stays():
+    remembered = from_values(
+        {'palette': CUSTOM_ID, 'custom-colors': ['#123456', '#abcdef']}
+    )
+
+    assert with_palette(remembered, CUSTOM_ID) == remembered
 
 
 def test_save_and_load_round_trip(tmp_path):

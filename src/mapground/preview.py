@@ -9,10 +9,11 @@
 A change of an option goes into the settings at once and into a render that
 follows a moment later, so dragging a slider draws once the drag stops. The
 band that the monitor shows is painted onto the finished picture, not into the
-wallpaper itself. The custom colors are edited in place. The Preview button
-shows the finished wallpaper over the whole screen; the menu beside it renders
-the two variants in a worker thread and then sets them, or writes one picture
-to a file that the user picks.
+wallpaper itself. The custom colors start as a copy of the palette that was
+selected before and are edited in place. The Preview button shows the finished
+wallpaper over the whole screen; the menu beside it renders the two variants in
+a worker thread and then sets them, or writes one picture to a file that the
+user picks.
 """
 
 import threading
@@ -33,7 +34,7 @@ from . import export, geo, options_store, palettes, textures, wallpaper  # noqa:
 from .fullscreen import FullscreenPreview  # noqa: E402
 from .loader import RenderJob, RenderQueue, main_loop_dispatch  # noqa: E402
 from .options_store import CUSTOM_ID, StoredOptions  # noqa: E402
-from .palettes import PRESETS, ColorMode, Palette, preset  # noqa: E402
+from .palettes import PRESETS, ColorMode, Palette  # noqa: E402
 from .render import (  # noqa: E402
     FINAL_SIZE,
     STYLE_NAMES,
@@ -353,8 +354,11 @@ class PreviewPage(Adw.NavigationPage):
             needs_features(options) and not self._complete
         )
 
-    def _apply(self, stored: StoredOptions) -> None:
-        """Remember new options, update what depends on them and draw again."""
+    def _apply(self, stored: StoredOptions, redraw: bool = True) -> None:
+        """Remember new options, update what depends on them and draw again.
+
+        Without redraw the picture stays: the new options draw the same one.
+        """
         colors_changed = stored.custom_colors != self._stored.custom_colors
         self._stored = stored
         options_store.save(self._settings, stored)
@@ -363,7 +367,8 @@ class PreviewPage(Adw.NavigationPage):
         self._update_dependent()
         self._update_summary()
         self._update_actions()
-        self._schedule_render()
+        if redraw:
+            self._schedule_render()
 
     def _set_options(self, **changes) -> None:
         """The stored options with these fields replaced, remembered and drawn."""
@@ -389,18 +394,16 @@ class PreviewPage(Adw.NavigationPage):
         self._set_options(style=STYLE_ORDER[row.get_selected()])
 
     def _on_palette_changed(self, row: Adw.ComboRow, pspec) -> None:
-        """Another palette: a preset, or the colors of the custom palette."""
-        palette_id = PALETTE_IDS[row.get_selected()]
-        if palette_id == CUSTOM_ID:
-            palette = Palette.custom(list(self._stored.custom_colors))
-        else:
-            palette = preset(palette_id)
+        """Another palette: a preset, or a custom copy of the one before.
+
+        The copy has the colors that are on the screen, so it needs no render.
+        """
+        stored = options_store.with_palette(
+            self._stored, PALETTE_IDS[row.get_selected()]
+        )
         self._apply(
-            replace(
-                self._stored,
-                options=replace(self._stored.options, palette=palette),
-                palette_id=palette_id,
-            )
+            stored,
+            redraw=stored.options.palette.stops != self._stored.options.palette.stops,
         )
 
     def _on_color_mode_changed(self, row: Adw.ComboRow, pspec) -> None:

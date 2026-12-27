@@ -183,6 +183,25 @@ def with_choice(stored: StoredOptions, style: Style, palette_id: str) -> StoredO
     )
 
 
+def with_palette(stored: StoredOptions, palette_id: str) -> StoredOptions:
+    """The remembered options with another palette picked on the preview page.
+
+    The custom palette starts as a copy of the palette that it replaces, so the
+    user adjusts the colors that are on the screen. The copy takes the place of
+    the custom colors of before.
+    """
+    chosen = _palette_id(palette_id)
+    custom_colors = stored.custom_colors
+    if chosen == CUSTOM_ID:
+        custom_colors = stored.options.palette.stops
+    return replace(
+        stored,
+        options=replace(stored.options, palette=_palette(chosen, custom_colors)),
+        palette_id=chosen,
+        custom_colors=custom_colors,
+    )
+
+
 def load(settings: Gio.Settings) -> StoredOptions:
     """The remembered options of the settings, read key by key."""
     return from_values(
