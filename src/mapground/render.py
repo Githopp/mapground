@@ -750,8 +750,11 @@ def _write_jxl(
         jxl = Path(folder) / 'picture.jxl'
         _write_png(scene, options, png, size, dark)
         try:
+            # -d 0 is lossless. The lossy -d 1 left blotches in the flat background
+            # beside the thin lines and smeared them; lossless costs about a fifth
+            # more bytes and is still smaller than the PNG and the SVG.
             subprocess.run(
-                [cjxl, str(png), str(jxl), '-d', '1', '-e', '7', '--quiet'],
+                [cjxl, str(png), str(jxl), '-d', '0', '-e', '7', '--quiet'],
                 check=True,
                 capture_output=True,
             )

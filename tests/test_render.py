@@ -13,6 +13,7 @@ helpers here compare the blue, the green and the red channel in that order.
 """
 
 import shutil
+import subprocess
 from dataclasses import replace
 from xml.etree import ElementTree
 
@@ -509,6 +510,23 @@ def test_write_image_jxl_has_the_signature(scene, tmp_path):
 
     start = path.read_bytes()[:12]
     assert start.startswith((b'\xff\x0a', b'\x00\x00\x00\x0cJXL '))
+
+
+def test_write_image_jxl_is_lossless(scene, tmp_path):
+    if shutil.which('cjxl') is None or shutil.which('djxl') is None:
+        pytest.skip('cjxl or djxl is not installed')
+    png = tmp_path / 'picture.png'
+    jxl = tmp_path / 'picture.jxl'
+    decoded = tmp_path / 'decoded.png'
+    write_image(scene, RenderOptions(), png, 'png', size=512, dark=False)
+    write_image(scene, RenderOptions(), jxl, 'jxl', size=512, dark=False)
+
+    subprocess.run(['djxl', str(jxl), str(decoded), '--quiet'], check=True)
+
+    with Image.open(png) as expected, Image.open(decoded) as actual:
+        assert np.array_equal(
+            np.asarray(expected.convert('RGB')), np.asarray(actual.convert('RGB'))
+        )
 
 
 def test_write_wallpaper_writes_the_light_and_the_dark_picture(scene, tmp_path):
