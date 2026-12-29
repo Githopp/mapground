@@ -8,6 +8,7 @@ from mapground.framing import (
     BOX_FRACTION,
     DEFAULT_BOX_WIDTH_M,
     box_side_px,
+    format_position,
     format_width,
     ground_m_per_px,
     width_for_zoom,
@@ -102,3 +103,16 @@ def test_zoom_for_width_rejects_zero():
 )
 def test_format_width(width_m, label):
     assert format_width(width_m) == label
+
+
+@pytest.mark.parametrize(
+    ('lat', 'lon', 'label'),
+    [
+        (51.532833, 9.935181, '51.533° N, 9.935° E'),
+        (-33.8688, 151.2093, '33.869° S, 151.209° E'),
+        (40.7128, -74.006, '40.713° N, 74.006° W'),
+        (0.0, 0.0, '0.000° N, 0.000° E'),
+    ],
+)
+def test_format_position(lat, lon, label):
+    assert format_position(lat, lon) == label

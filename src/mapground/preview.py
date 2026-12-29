@@ -13,7 +13,7 @@ wallpaper itself. The custom colors start as a copy of the palette that was
 selected before and are edited in place. The Preview button shows the finished
 wallpaper over the whole screen; the menu beside it renders the two variants in
 a worker thread and then sets them, or writes one picture to a file that the
-user picks.
+user picks. Each picture that is written goes into the history as well.
 """
 
 import threading
@@ -30,7 +30,15 @@ gi.require_version('Adw', '1')
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
-from . import export, geo, options_store, palettes, textures, wallpaper  # noqa: E402
+from . import (  # noqa: E402
+    export,
+    geo,
+    history,
+    options_store,
+    palettes,
+    textures,
+    wallpaper,
+)
 from .fullscreen import FullscreenPreview  # noqa: E402
 from .loader import RenderJob, RenderQueue, main_loop_dispatch  # noqa: E402
 from .options_store import CUSTOM_ID, StoredOptions  # noqa: E402
@@ -38,7 +46,6 @@ from .palettes import PRESETS, ColorMode, Palette  # noqa: E402
 from .render import (  # noqa: E402
     FINAL_SIZE,
     STYLE_NAMES,
-    RenderOptions,
     Scene,
     Style,
     needs_features,
@@ -124,9 +131,9 @@ class PreviewPage(Adw.NavigationPage):
         self,
         scene: Scene,
         complete: bool,
-        style: Style,
-        palette_id: str,
+        stored: StoredOptions,
         monitor_size: tuple[int, int],
+        dark: bool = True,
         **kwargs,
     ) -> None:
         super().__init__(**kwargs)
@@ -141,9 +148,7 @@ class PreviewPage(Adw.NavigationPage):
         self._clean_texture: Gdk.Texture | None = None
 
         self._settings = Gio.Settings(schema_id='io.github.Githopp.Mapground')
-        self._stored = options_store.with_choice(
-            options_store.load(self._settings), style, palette_id
-        )
+        self._stored = stored
         options_store.save(self._settings, self._stored)
 
         self._queue: RenderQueue | None = RenderQueue(
@@ -154,6 +159,7 @@ class PreviewPage(Adw.NavigationPage):
         self._build_custom_rows()
         self._build_actions()
         self._show_stored()
+        self.variant_group.set_active_name(DARK_VARIANT if dark else LIGHT_VARIANT)
         self._update_summary()
         self._connect_handlers()
         self._schedule_render()
@@ -172,6 +178,10 @@ class PreviewPage(Adw.NavigationPage):
         )
         self._update_actions()
         self._schedule_render()
+
+    def show_map_error(self, message: str) -> None:
+        """Say in the banner that the streets and the water did not arrive."""
+        self.streets_banner.set_title(message)
 
     def stop(self) -> None:
         """Stop the pending render and shut the queue down; a second call does nothing.
@@ -228,7 +238,6 @@ class PreviewPage(Adw.NavigationPage):
         self.water_custom_row.set_subtitle(self._stored.water_custom_color)
         self.format_row.set_selected(FORMAT_IDS.index(self._stored.fmt))
         self.screen_area_row.set_active(self._stored.show_screen_area)
-        self.variant_group.set_active_name(DARK_VARIANT)
         self._update_dependent()
         self._update_actions()
 
@@ -609,7 +618,7 @@ class PreviewPage(Adw.NavigationPage):
         self._toast(root, _('Rendering the wallpaper…'))
         threading.Thread(
             target=self._save_worker,
-            args=(root, self.scene, self._stored.options, self._stored.fmt),
+            args=(root, self.scene, self._stored, self._dark()),
             name='wallpaper-export',
             daemon=True,
         ).start()
@@ -618,15 +627,16 @@ class PreviewPage(Adw.NavigationPage):
         self,
         root: Gtk.Widget | None,
         scene: Scene,
-        options: RenderOptions,
-        fmt: str,
+        stored: StoredOptions,
+        dark: bool,
     ) -> None:
         """Save the wallpaper off the main thread and hand the outcome back."""
         try:
-            saved = export.export_wallpaper(scene, options, fmt)
+            saved = export.export_wallpaper(scene, stored.options, stored.fmt)
         except Exception as error:  # every failure becomes one readable message
             main_loop_dispatch(self._on_save_failed, root, str(error))
             return
+        self._remember(root, scene, stored, dark)
         main_loop_dispatch(self._on_saved, root, saved)
 
     def _on_saved(
@@ -710,8 +720,7 @@ class PreviewPage(Adw.NavigationPage):
             args=(
                 root,
                 self.scene,
-                self._stored.options,
-                self._stored.fmt,
+                self._stored,
                 Path(path),
                 self._dark(),
             ),
@@ -723,17 +732,21 @@ class PreviewPage(Adw.NavigationPage):
         self,
         root: Gtk.Widget | None,
         scene: Scene,
-        options: RenderOptions,
-        fmt: str,
+        stored: StoredOptions,
         path: Path,
         dark: bool,
     ) -> None:
         """Write one picture off the main thread and hand the outcome back."""
         try:
-            written = export.export_image(scene, options, fmt, path, dark)
+            written = export.export_image(
+                scene, stored.options, stored.fmt, path, dark
+            )
         except Exception as error:  # every failure becomes one readable message
             main_loop_dispatch(self._on_save_to_failed, root, str(error))
             return
+        # The suffix of the chosen name can pick another format than the options.
+        fmt = written.suffix.lower().lstrip('.')
+        self._remember(root, scene, replace(stored, fmt=fmt), dark)
         main_loop_dispatch(self._on_save_to_done, root, written)
 
     def _on_save_to_done(self, root: Gtk.Widget | None, path: Path) -> None:
@@ -752,6 +765,26 @@ class PreviewPage(Adw.NavigationPage):
         """The picture could not be written: say why."""
         self._finish_save()
         self._toast(root, _('Could not save the wallpaper: {}').format(message))
+
+    def _remember(
+        self,
+        root: Gtk.Widget | None,
+        scene: Scene,
+        stored: StoredOptions,
+        dark: bool,
+    ) -> None:
+        """Add a written picture to the history, still in the worker thread.
+
+        The picture itself is safe by now, so a failure here is only a message.
+        """
+        try:
+            history.add(scene, stored, dark)
+        except Exception as error:  # every failure becomes one readable message
+            text = _('Could not add to the saved pictures: {}').format(error)
+            main_loop_dispatch(self._toast, root, text)
+            return
+        if hasattr(root, 'refresh_history'):
+            main_loop_dispatch(root.refresh_history)
 
     def _show_in_folder(self, root: Gtk.Widget | None, path: Path) -> None:
         """Open the folder of the saved picture, with the picture selected."""

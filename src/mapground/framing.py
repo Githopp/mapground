@@ -4,7 +4,7 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Framing: the box in the middle of the map and the zoom that fits a width to it."""
+"""Framing: the box in the middle of the map, the zoom that fits it, and its labels."""
 
 import math
 
@@ -46,3 +46,10 @@ def format_width(width_m: float) -> str:
     if kilometres < 20.0:
         return f'{kilometres:.1f} km'
     return f'{kilometres:.0f} km'
+
+
+def format_position(lat: float, lon: float) -> str:
+    """A short label for a point: "51.533° N, 9.935° E", to about 100 meters."""
+    north = 'N' if lat >= 0.0 else 'S'
+    east = 'E' if lon >= 0.0 else 'W'
+    return f'{abs(lat):.3f}° {north}, {abs(lon):.3f}° {east}'

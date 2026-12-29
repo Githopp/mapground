@@ -148,7 +148,9 @@ class GalleryPage(Adw.NavigationPage):
 
     __gsignals__ = {
         'style-chosen': (GObject.SignalFlags.RUN_FIRST, None, (str, str)),
+        'heights-loaded': (GObject.SignalFlags.RUN_FIRST, None, ()),
         'scene-loaded': (GObject.SignalFlags.RUN_FIRST, None, ()),
+        'map-failed': (GObject.SignalFlags.RUN_FIRST, None, (str,)),
     }
 
     stack = Gtk.Template.Child()
@@ -255,9 +257,13 @@ class GalleryPage(Adw.NavigationPage):
         """The heights, or the heights and the map, are there: render the previews."""
         if self._stopped:
             return
+        # Once per page: a second try for the map brings the same heights again.
+        first = self.scene is None
         self.scene = scene
         self.scene_complete = complete
         self.stack.set_visible_child_name('gallery')
+        if first:
+            self.emit('heights-loaded')
         styles = GALLERY_STYLES if complete else (Style.CONTOURS,)
         for style in styles:
             self._submit(style, scene)
@@ -309,6 +315,7 @@ class GalleryPage(Adw.NavigationPage):
             return
         for row in self._rows.values():
             row.show_error(message)
+        self.emit('map-failed', MAP_ERROR.format(message))
 
     def _on_retry_elevation(self, button: Gtk.Button) -> None:
         """Ask for the heights again after a network error."""

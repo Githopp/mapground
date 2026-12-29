@@ -16,6 +16,13 @@ template $MapgroundWindow: Adw.ApplicationWindow {
           [top]
           Adw.HeaderBar {
             [start]
+            Gtk.ToggleButton history_button {
+              icon-name: "document-open-recent-symbolic";
+              tooltip-text: _("Show Saved Pictures");
+              visible: false;
+            }
+
+            [start]
             Gtk.ToggleButton screen_area_button {
               icon-name: "video-display-symbolic";
               tooltip-text: _("Show Screen Area");
@@ -43,9 +50,15 @@ template $MapgroundWindow: Adw.ApplicationWindow {
             }
           }
 
-          Gtk.Overlay map_overlay {
-            hexpand: true;
-            vexpand: true;
+          Adw.OverlaySplitView history_split {
+            min-sidebar-width: 240;
+            max-sidebar-width: 240;
+            show-sidebar: false;
+
+            content: Gtk.Overlay map_overlay {
+              hexpand: true;
+              vexpand: true;
+            };
           }
         }
       }

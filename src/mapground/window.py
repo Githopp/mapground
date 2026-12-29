@@ -4,9 +4,10 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""The main window: the map page with the wallpaper box, the band and the search."""
+"""The main window: the map page with the box, the band, the search and the history."""
 
 import threading
+from dataclasses import replace
 from gettext import gettext as _
 
 import gi
@@ -17,7 +18,18 @@ gi.require_version('Shumate', '1.0')
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Shumate  # noqa: E402
 
-from . import framing, gallery, geo, location, preview, search  # noqa: E402
+from . import (  # noqa: E402
+    framing,
+    gallery,
+    geo,
+    history,
+    location,
+    options_store,
+    preview,
+    search,
+)
+from .history import HistoryEntry  # noqa: E402
+from .history_sidebar import HistorySidebar  # noqa: E402
 from .render import Style  # noqa: E402
 
 # The Adwaita warning color, #e5a50a, for a box width outside the allowed range.
@@ -56,6 +68,8 @@ class MapgroundWindow(Adw.ApplicationWindow):
 
     toast_overlay = Gtk.Template.Child()
     navigation_view = Gtk.Template.Child()
+    history_split = Gtk.Template.Child()
+    history_button = Gtk.Template.Child()
     map_overlay = Gtk.Template.Child()
     search_entry = Gtk.Template.Child()
     screen_area_button = Gtk.Template.Child()
@@ -107,6 +121,16 @@ class MapgroundWindow(Adw.ApplicationWindow):
 
         self._width_label = self._build_width_label()
         self.map_overlay.add_overlay(self._width_label)
+
+        self._history_sidebar = HistorySidebar()
+        self._history_sidebar.connect('entry-activated', self._on_history_activated)
+        self._history_sidebar.connect('entry-removed', self._on_history_removed)
+        self.history_split.set_sidebar(self._history_sidebar)
+        self._settings.bind(
+            'show-history', self.history_button, 'active', Gio.SettingsBindFlags.DEFAULT
+        )
+        self.refresh_history()
+        self.history_button.connect('notify::active', self._on_history_button_changed)
 
         self._results_box = Gtk.ListBox()
         self._results_box.add_css_class('navigation-sidebar')
@@ -163,11 +187,26 @@ class MapgroundWindow(Adw.ApplicationWindow):
         """Show a short message at the bottom of the window."""
         self.toast_overlay.add_toast(Adw.Toast(title=text))
 
-    def on_area_chosen(self, box: geo.Box, place_name: str) -> None:
-        """Open the gallery of styles and palettes for the box."""
+    def refresh_history(self) -> None:
+        """Read the saved pictures again; without any, the map has the whole window."""
+        self._history_sidebar.show_entries(history.list_entries())
+        self.history_button.set_visible(not self._history_sidebar.empty)
+        self._show_history_sidebar()
+
+    def on_area_chosen(
+        self, box: geo.Box, place_name: str, entry: HistoryEntry | None = None
+    ) -> None:
+        """Open the gallery of styles and palettes for the box.
+
+        With an entry of the history, its picture opens above the gallery as soon
+        as the heights are there.
+        """
         page = gallery.GalleryPage(box, place_name)
         page.connect('style-chosen', self._on_style_chosen)
         page.connect('scene-loaded', self._on_scene_loaded)
+        page.connect('map-failed', self._on_map_failed)
+        if entry is not None:
+            page.connect('heights-loaded', self._on_heights_loaded, entry)
         self.navigation_view.push(page)
 
     def _on_style_chosen(
@@ -177,13 +216,31 @@ class MapgroundWindow(Adw.ApplicationWindow):
         if page.scene is None:
             self.show_toast(_('The heights are still loading'))
             return
+        stored = options_store.with_choice(
+            options_store.load(self._settings), Style(style), palette
+        )
+        self.navigation_view.push(
+            preview.PreviewPage(
+                page.scene, page.scene_complete, stored, self._monitor_size()
+            )
+        )
+
+    def _on_heights_loaded(
+        self, page: gallery.GalleryPage, entry: HistoryEntry
+    ) -> None:
+        """The box of a saved picture has its heights: open it with its options."""
+        # Whether the band shows is a choice about the app, not about the picture.
+        stored = replace(
+            entry.stored,
+            show_screen_area=self._settings.get_boolean('show-screen-area'),
+        )
         self.navigation_view.push(
             preview.PreviewPage(
                 page.scene,
                 page.scene_complete,
-                Style(style),
-                palette,
+                stored,
                 self._monitor_size(),
+                entry.dark,
             )
         )
 
@@ -193,12 +250,67 @@ class MapgroundWindow(Adw.ApplicationWindow):
         if isinstance(visible, preview.PreviewPage) and page.scene is not None:
             visible.set_scene(page.scene, True)
 
+    def _on_map_failed(self, page: gallery.GalleryPage, message: str) -> None:
+        """The streets and the water did not arrive: a preview above says so too."""
+        visible = self.navigation_view.get_visible_page()
+        if isinstance(visible, preview.PreviewPage):
+            visible.show_map_error(message)
+
     def _on_page_popped(
         self, navigation_view: Adw.NavigationView, page: Adw.NavigationPage
     ) -> None:
         """A page left the window: a gallery or a preview stops its background work."""
         if isinstance(page, (gallery.GalleryPage, preview.PreviewPage)):
             page.stop()
+
+    def _show_history_sidebar(self) -> None:
+        """Open the sidebar when its button is on and there is something to show."""
+        self.history_split.set_show_sidebar(
+            self.history_button.get_active() and not self._history_sidebar.empty
+        )
+
+    def _on_history_button_changed(self, button: Gtk.ToggleButton, pspec) -> None:
+        """The button of the saved pictures was switched."""
+        self._show_history_sidebar()
+
+    def _on_history_activated(
+        self, sidebar: HistorySidebar, entry: HistoryEntry
+    ) -> None:
+        """A saved picture was clicked: move the map to its box and open it."""
+        self._place_name = entry.place_name
+        self._show_box(entry.box)
+        # The box of the entry, not of the map: the way through the zoom level
+        # rounds it, and the same picture needs the same box.
+        self.on_area_chosen(entry.box, entry.place_name, entry)
+
+    def _on_history_removed(self, sidebar: HistorySidebar, entry: HistoryEntry) -> None:
+        """The bin of a saved picture was clicked: forget it, with a way back."""
+        try:
+            thumbnail = history.remove(entry)
+        except OSError as error:
+            self.show_toast(_('Could not remove the picture: {}').format(error))
+            return
+        self.refresh_history()
+        toast = Adw.Toast(
+            title=_('Removed {}').format(entry.place_name),
+            # The name of a place can have an "&", which is no markup.
+            use_markup=False,
+            button_label=_('Undo'),
+            # In front of the messages of a save that still wait for their turn.
+            priority=Adw.ToastPriority.HIGH,
+        )
+        toast.connect('button-clicked', self._on_history_undo, entry, thumbnail)
+        self.toast_overlay.add_toast(toast)
+
+    def _on_history_undo(
+        self, toast: Adw.Toast, entry: HistoryEntry, thumbnail: bytes | None
+    ) -> None:
+        """Bring a removed picture back into the gallery."""
+        try:
+            history.restore(entry, thumbnail)
+        except OSError as error:
+            self.show_toast(_('Could not bring the picture back: {}').format(error))
+        self.refresh_history()
 
     def _build_map(self) -> Shumate.SimpleMap:
         """A libshumate map with the default OpenStreetMap style."""
@@ -467,6 +579,36 @@ class MapgroundWindow(Adw.ApplicationWindow):
         else:
             map_widget.center_on(lat, lon)
             self._viewport.set_zoom_level(zoom)
+
+    def _show_box(self, box: geo.Box) -> None:
+        """Put the box of the map over a saved one, without an animation."""
+        self._map.get_map().center_on(box.lat, box.lon)
+        side_px = self._box_side_px()
+        if side_px > 0.0:
+            self._viewport.set_zoom_level(
+                framing.zoom_for_width(box.width_m, side_px, box.lat)
+            )
+        GLib.idle_add(self._load_tiles_after_jump)
+
+    def _load_tiles_after_jump(self) -> bool:
+        """Make the map load the tiles of a place that it jumped to.
+
+        libshumate 1.7 waits one frame with the tiles of a far jump. When that
+        frame has the time of the jump, it waits again but never looks again
+        (should_defer in shumate-map-layer.c), and the map stays empty until the
+        next move. A change signal of the viewport two frames later makes it look.
+        This runs from an idle, so that the idle of the map layer comes first.
+        """
+        frames = iter((GLib.SOURCE_CONTINUE, GLib.SOURCE_REMOVE))
+
+        def on_tick(widget: Gtk.Widget, clock: Gdk.FrameClock) -> bool:
+            again = next(frames)
+            if not again:
+                self._viewport.notify('zoom-level')
+            return again
+
+        self._map.add_tick_callback(on_tick)
+        return GLib.SOURCE_REMOVE
 
     def _on_search_changed(self, entry: Gtk.SearchEntry) -> None:
         """Ask Photon for the text of the entry, in a worker thread."""

@@ -129,5 +129,10 @@
       <summary>Show screen area</summary>
       <description>Whether the map shows the band that the monitor displays inside the wallpaper box.</description>
     </key>
+    <key name="show-history" type="b">
+      <default>true</default>
+      <summary>Show saved pictures</summary>
+      <description>Whether the gallery of the saved pictures is open beside the map.</description>
+    </key>
   </schema>
 </schemalist>

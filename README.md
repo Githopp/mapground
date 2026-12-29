@@ -8,6 +8,7 @@ Mapground turns the hills, streets and rivers around any place into a wallpaper.
 Pick an area on the map, choose contour lines, streets or both in a ready-made palette or your own colors,
 and set the result as your GNOME background in a dark and a light version.
 You can also save it as SVG, JPEG XL or PNG, up to 4096 × 4096 pixels.
+Every saved picture stays in a gallery beside the map with its place and its settings, so you can open it again and change it.
 
 </div>
 
