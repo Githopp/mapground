@@ -159,16 +159,17 @@
           n=$(count 'conflicts() & mutable()')
           [ "$n" -gt 0 ] && line "$(plural "$n" change) with conflicts → jj log -r 'conflicts()'"
 
-          # The agent workspaces of agent-ws live in .ws/<name>; list them so
+          # The agent workspaces of jjin live in .ws/<name>; list them so
           # that finished agent work is not forgotten.
           ws=""
           hint=""
           for dir in .ws/*/; do
             [ -d "$dir" ] || continue
             name=$(basename "$dir")
-            n=$(count "(::\"$name\"@ ~ ::@) ~ empty()")
+            # Without the copy of your open work that an agent of jjin stands on.
+            n=$(count "(::\"$name\"@ ~ ::@) ~ empty() ~ subject(glob:\"jjin: copy of your open work*\")")
             ws="$ws, $name ($n not landed)"
-            [ "$n" -gt 0 ] && hint=" → agent-ws land <name>"
+            [ "$n" -gt 0 ] && hint=" → jjin land <name>"
           done
           [ -n "$ws" ] && line "agent workspaces: ''${ws#, }$hint"
         fi

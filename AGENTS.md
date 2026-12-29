@@ -66,34 +66,49 @@ Do not:
 - run `git commit`, `git add`, `git checkout`, `git switch`, `git reset`, or `git stash`. They confuse jj.
 - resolve conflicts in changes of other people. jj records a conflict in the change; tell the owner about it.
 
-## Agent Workspaces (agent-ws)
+## Agent Workspaces (jjin)
 
-The owner can start you with `agent-ws`. Then you work in a jail, in the jj workspace `<project>/.ws/<name>`. The
+The owner can start you with `jjin`. Then you work in a jail, in the jj workspace `<project>/.ws/<name>`. The
 environment variable `AGENT_WS_NAME` contains the name. In a workspace:
 
 - You can write only to the workspace folder. The project folder, other workspaces, and `~/projects` are not visible.
   jj and Git work, because the jail also binds the `.jj` and `.git` folders of the project.
-- Your changes are yours alone. The owner takes them over later with `agent-ws land <name>`.
+- The settings and hooks of Git and jj are read-only, because they can start programs outside of the jail. Do not try to
+  change them (`git config`, `git remote add`, `jj config set --repo`): `jjin` puts them back and tells the owner.
+- When you end, `jjin` puts your changes into the work of the owner. So end with finished work: describe each change, and
+  leave no files that the owner does not need.
+- `@-` can be the change "jjin: copy of your open work". It has the unfinished work of the owner, so you see the same
+  files as the owner. It does not land: do not edit it, and do not squash into it. jj calls it immutable.
+- When jj says that the working copy is stale, the owner has changed what is below your changes. Copy the files that you
+  have changed since your last jj command to `/tmp` first. Then run `jj workspace update-stale`, and put them back.
+- The owner can start you without a network (`--network=false`). Then Nix cannot get tools either.
 - Do not change the working copy of another workspace (`<name>@` in `jj log`).
 - jj can show the warning "Per-repo config not found" in the jail. Ignore it.
 
 ## Tools: Get Them With Nix
 
-The devshell (`flake.nix`, loaded by direnv) has only a few tools. Do not add a tool to the devshell for your own
-task. Get the tool for one command with Nix:
+You can use every program of nixpkgs, not only the ones on your `PATH`. Do not say that a tool is missing: get it with
+Nix for one command. The devshell (`flake.nix`, loaded by direnv) has only the tools of the project. Do not add a tool to
+it for your own task.
 
 ```bash
 nix shell nixpkgs#<package> -c <command> [arguments]   # run one command with the package
 nix run nixpkgs#<package> -- [arguments]               # run the main program of the package
 nix search nixpkgs <word>                              # find the name of a package
 nix shell nixpkgs#ripgrep nixpkgs#jq -c sh -c '...'    # several packages for one command
+nix develop -c <command>                               # run a command in the devshell of this project
 ```
+
+| Command | Use it for | What it does |
+| --- | --- | --- |
+| `nix shell` | any other tool; take this one when you are not sure | puts the programs of the packages on the `PATH` |
+| `nix run` | a package with one main program | starts that program; fails when the package names none |
+| `nix develop -c` | build and test this project | the compilers, variables, and `projectHook` of `flake.nix` |
 
 - On the computers of the owner, `nixpkgs` is the pinned nixpkgs of the system, and unfree packages are allowed.
   Unfree packages (for example `vscode`) need no extra flag.
 - The name of a program can be different from the name of its package. Find the programs of a package with
   `ls "$(nix build --no-link --print-out-paths nixpkgs#<package>)/bin"`.
-- Run a tool of the devshell without direnv: `nix develop -c <command>`.
 - Add a tool to the devshell only when the project always needs it (for example its compiler), and only when the task
   asks for it. Add it to the list `packages` in the project part at the top of `flake.nix`:
 

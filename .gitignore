@@ -1,6 +1,6 @@
 .direnv/
 result
-# The jj workspaces of agent-ws (<project>/.ws/<name>).
+# The jj workspaces of jjin (<project>/.ws/<name>).
 .ws/
 __pycache__/
 .pytest_cache/
